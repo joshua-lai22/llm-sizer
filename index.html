@@ -1,0 +1,2508 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LLM Sizer — GPU 記憶體、效能與端到端延遲估算器</title>
+<style>
+  .viz-root{
+    color-scheme: light;
+    --surface-1:#fcfcfb; --page:#f9f9f7;
+    --ink-1:#0b0b0b; --ink-2:#52514e; --ink-3:#898781;
+    --grid:#e1e0d9; --baseline:#c3c2b7; --ring:rgba(11,11,11,.10);
+    --s1:#2a78d6; --s2:#eb6834; --s3:#1baf7a; --s4:#eda100; --s5:#e87ba4; --s6:#008300;
+    --st-good:#0ca30c; --st-warn:#fab219; --st-serious:#ec835a; --st-crit:#d03b3b;
+    --wash:rgba(42,120,214,.08); --crit-wash:rgba(208,59,59,.08);
+  }
+  @media (prefers-color-scheme: dark){
+    :root:where(:not([data-theme="light"])) .viz-root{
+      color-scheme: dark;
+      --surface-1:#1a1a19; --page:#0d0d0d;
+      --ink-1:#ffffff; --ink-2:#c3c2b7; --ink-3:#898781;
+      --grid:#2c2c2a; --baseline:#383835; --ring:rgba(255,255,255,.10);
+      --s1:#3987e5; --s2:#d95926; --s3:#199e70; --s4:#c98500; --s5:#d55181; --s6:#008300;
+      --wash:rgba(57,135,229,.12); --crit-wash:rgba(208,59,59,.15);
+    }
+  }
+  :root[data-theme="dark"] .viz-root{
+    color-scheme: dark;
+    --surface-1:#1a1a19; --page:#0d0d0d;
+    --ink-1:#ffffff; --ink-2:#c3c2b7; --ink-3:#898781;
+    --grid:#2c2c2a; --baseline:#383835; --ring:rgba(255,255,255,.10);
+    --s1:#3987e5; --s2:#d95926; --s3:#199e70; --s4:#c98500; --s5:#d55181; --s6:#008300;
+    --wash:rgba(57,135,229,.12); --crit-wash:rgba(208,59,59,.15);
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  body{font-family:system-ui,-apple-system,"Segoe UI","Noto Sans TC",sans-serif;}
+  .viz-root{background:var(--page); color:var(--ink-1); min-height:100vh; padding:20px;}
+  .wrap{max-width:1160px; margin:0 auto;}
+  header.top{display:flex; align-items:baseline; justify-content:space-between; gap:12px; margin-bottom:16px; flex-wrap:wrap;}
+  h1{font-size:20px; font-weight:700;}
+  .sub{color:var(--ink-3); font-size:12.5px; margin-top:2px;}
+  .hbtns{display:flex; gap:8px;}
+  .theme-btn{border:1px solid var(--ring); background:var(--surface-1); color:var(--ink-2); border-radius:8px; padding:6px 12px; font-size:12.5px; cursor:pointer;}
+  .theme-btn.lang{font-weight:700;}
+  .grid{display:grid; grid-template-columns:370px 1fr; gap:16px; align-items:start;}
+  @media (max-width:880px){ .grid{grid-template-columns:1fr;} }
+  .card{background:var(--surface-1); border:1px solid var(--ring); border-radius:12px; padding:16px;}
+  .card + .card{margin-top:16px;}
+  .tabs{display:flex; gap:6px; margin-bottom:14px;}
+  .tabs button{flex:1; padding:8px 0; font-size:13.5px; border-radius:8px; border:1px solid var(--ring); background:transparent; color:var(--ink-2); cursor:pointer; font-weight:500;}
+  .tabs button.on{background:var(--s1); border-color:var(--s1); color:#fff; font-weight:600;}
+  .tabs.mini{margin:14px 0 4px;}
+  .tabs.mini button{padding:6px 0; font-size:12.5px;}
+  label.f{display:block; font-size:12px; color:var(--ink-2); margin:12px 0 4px; font-weight:600;}
+  select,input[type=number]{width:100%; padding:7px 9px; font-size:13.5px; border:1px solid var(--baseline); border-radius:8px; background:var(--surface-1); color:var(--ink-1); font-variant-numeric:tabular-nums;}
+  input[type=range]{width:100%; accent-color:var(--s1);}
+  .row2{display:grid; grid-template-columns:1fr 1fr; gap:10px;}
+  .hint{font-size:11.5px; color:var(--ink-3); margin-top:3px; line-height:1.5;}
+  .seqval{font-variant-numeric:tabular-nums; color:var(--ink-1); font-weight:600;}
+  .chk{display:flex; align-items:center; gap:8px; font-size:13px; margin-top:10px;}
+  .chk input{accent-color:var(--s1); width:15px; height:15px;}
+  .minfo{border:1px solid var(--grid); border-radius:10px; padding:10px 12px; margin-top:8px; background:var(--wash);}
+  .mtags{display:flex; flex-wrap:wrap; gap:5px; margin-bottom:7px;}
+  .mtag{font-size:10.5px; font-weight:700; padding:2px 8px; border-radius:999px; border:1px solid var(--baseline); color:var(--ink-2); background:var(--surface-1);}
+  .mtag.hl{border-color:var(--s1); color:var(--s1);}
+  .mfeat{font-size:12px; color:var(--ink-1); line-height:1.55;}
+  .mlink{font-size:11.5px; display:inline-block; margin-top:6px;}
+  .mwarn{font-size:11px; color:var(--st-serious); margin-top:4px;}
+  .refresh-row{display:flex; gap:8px; align-items:center; margin-top:6px;}
+  .refresh-btn{border:1px solid var(--s1); color:var(--s1); background:transparent; border-radius:8px; padding:5px 12px; font-size:12px; font-weight:600; cursor:pointer; white-space:nowrap;}
+  .refresh-btn:disabled{opacity:.5; cursor:wait;}
+  .refresh-st{font-size:11px; color:var(--ink-3); line-height:1.4;}
+  .strat-badge{display:inline-block; font-size:10.5px; font-weight:700; padding:3px 9px; border-radius:999px; margin-top:6px;}
+  .strat-badge.warn{background:rgba(250,178,25,.15); color:#8a6200;}
+  :root[data-theme="dark"] .strat-badge.warn{color:var(--st-warn);}
+  .strat-badge.ok{background:var(--wash); color:var(--s1);}
+  .strat-badge.max{background:rgba(12,163,12,.12); color:var(--st-good);}
+  .err-card{border:1px solid var(--st-crit); background:var(--crit-wash); border-radius:10px; padding:10px 12px; margin-top:10px; font-size:12.5px; line-height:1.55; display:flex; gap:10px; align-items:flex-start; justify-content:space-between;}
+  .fix-btn{border:1px solid var(--st-crit); color:var(--st-crit); background:transparent; border-radius:8px; padding:4px 10px; font-size:12px; font-weight:700; cursor:pointer; white-space:nowrap;}
+  .dp-line{font-size:11.5px; color:var(--ink-2); margin-top:6px; font-variant-numeric:tabular-nums;}
+  .status-line{display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:12px;}
+  .badge{display:inline-flex; align-items:center; gap:7px; font-size:13px; font-weight:700; padding:5px 12px; border-radius:999px; border:1.5px solid;}
+  .hero{font-size:34px; font-weight:700; letter-spacing:-.01em;}
+  .hero small{font-size:15px; font-weight:500; color:var(--ink-2);}
+  .meter{position:relative; height:34px; border:1px solid var(--baseline); border-radius:8px; background:var(--surface-1); overflow:hidden; margin:6px 0 4px;}
+  .meter-inner{position:absolute; inset:3px; display:flex; gap:2px;}
+  .seg{border-radius:4px; min-width:2px; cursor:default;}
+  .capline{position:absolute; top:0; bottom:0; width:2px; background:var(--st-crit); opacity:.85;}
+  .cap-note{display:flex; justify-content:space-between; font-size:11.5px; color:var(--ink-3); font-variant-numeric:tabular-nums; gap:10px;}
+  .over-flag{color:var(--st-crit); font-weight:700;}
+  table.leg{width:100%; border-collapse:collapse; margin-top:12px; font-size:13px;}
+  table.leg td{padding:5px 4px; border-bottom:1px solid var(--grid);}
+  table.leg tr:last-child td{border-bottom:none; font-weight:700;}
+  .chip{display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:8px;}
+  td.num{text-align:right; font-variant-numeric:tabular-nums;}
+  td.pct{text-align:right; font-variant-numeric:tabular-nums; color:var(--ink-3); width:52px;}
+  .tiles{display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:10px; margin-top:4px;}
+  .tile{border:1px solid var(--ring); border-radius:10px; padding:12px 14px;}
+  .tile .t{font-size:11.5px; color:var(--ink-3); font-weight:600; margin-bottom:4px;}
+  .tile .v{font-size:22px; font-weight:700;}
+  .tile .v small{font-size:12px; font-weight:500; color:var(--ink-2);}
+  .tile .d{font-size:11px; color:var(--ink-3); margin-top:3px; line-height:1.4;}
+  table.srv{width:100%; border-collapse:collapse; font-size:12.5px; margin-top:8px;}
+  table.srv th{text-align:left; font-size:11px; color:var(--ink-3); font-weight:600; padding:4px; border-bottom:1px solid var(--baseline);}
+  table.srv td{padding:5px 4px; border-bottom:1px solid var(--grid); font-variant-numeric:tabular-nums;}
+  table.srv tr:last-child td{border-bottom:none;}
+  .ok-y{color:var(--st-good); font-weight:700;}
+  .ok-n{color:var(--st-crit); font-weight:700;}
+  .srv-note{font-size:11px; color:var(--ink-3); margin-top:8px; line-height:1.5;}
+  .card h3{font-size:13.5px; font-weight:700; margin-bottom:2px;}
+  /* ===== 多模型工作負載卡 ===== */
+  .wl{border:1.5px solid var(--grid); border-radius:10px; padding:10px 12px; margin-top:8px;}
+  .wl-h{display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;}
+  .wl-h .wt{font-size:12px; font-weight:700; display:flex; align-items:center; gap:7px;}
+  .wl-dot{width:10px; height:10px; border-radius:3px; display:inline-block;}
+  .wl-x{border:none; background:transparent; color:var(--ink-3); font-size:14px; cursor:pointer; padding:2px 6px;}
+  .wl-x:hover{color:var(--st-crit);}
+  .wl .row3{display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; margin-top:6px;}
+  .wl label.g{font-size:10px; color:var(--ink-3); font-weight:600; display:block; margin-bottom:2px;}
+  .wl select, .wl input{padding:5px 7px; font-size:12px;}
+  table.mm{width:100%; border-collapse:collapse; margin-top:12px; font-size:12.5px;}
+  table.mm th{text-align:left; font-size:10.5px; color:var(--ink-3); font-weight:600; padding:4px; border-bottom:1px solid var(--baseline);}
+  table.mm td{padding:6px 4px; border-bottom:1px solid var(--grid); font-variant-numeric:tabular-nums;}
+  table.mm tr:last-child td{border-bottom:none;}
+  table.mm td.num{text-align:right;}
+  /* ===== 拓撲圖 ===== */
+  .topo-head{display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px;}
+  .topo-sum{display:flex; gap:6px; align-items:center; flex-wrap:wrap;}
+  .view-tabs button{border:1px solid var(--ring); background:transparent; color:var(--ink-2); font-size:11px; padding:3px 10px; cursor:pointer;}
+  .view-tabs button:first-child{border-radius:7px 0 0 7px;}
+  .view-tabs button:last-child{border-radius:0 7px 7px 0; margin-left:-1px;}
+  .view-tabs button.on{background:var(--s1); border-color:var(--s1); color:#fff; font-weight:600;}
+  .tnodes{display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:10px;}
+  .tnode{border:1.5px solid var(--baseline); border-radius:10px; padding:10px;}
+  .tnode .tn-h{display:flex; justify-content:space-between; font-size:11px; font-weight:700; color:var(--ink-2); margin-bottom:7px;}
+  .tnode .tn-h small{font-weight:400; color:var(--ink-3);}
+  .ggrid{display:grid; grid-template-columns:1fr 1fr; gap:6px;}
+  .gchip{border:1.5px solid var(--grid); border-radius:8px; padding:5px 7px; font-size:10.5px; line-height:1.5;}
+  .gchip .gi{font-weight:700; color:var(--ink-1);}
+  .gchip .gn{color:var(--ink-3); font-size:9.5px;}
+  .gbadge{display:inline-block; color:#fff; border-radius:999px; padding:0 6px; font-size:9px; font-weight:700; margin-right:3px;}
+  .gbadge.alt{background:transparent !important; color:var(--ink-2); border:1px solid var(--baseline);}
+  .tmore{border:1.5px dashed var(--baseline); border-radius:10px; display:flex; align-items:center; justify-content:center; text-align:center; font-size:11.5px; color:var(--ink-3); padding:14px; line-height:1.6;}
+  .bus{border-top:1px solid var(--grid); margin-top:12px; padding-top:10px;}
+  .bus-row{display:flex; justify-content:space-between; align-items:flex-start; gap:10px; padding:5px 0;}
+  .bus-row .bt{font-size:12px; font-weight:700;}
+  .bus-row .bd{font-size:11px; color:var(--ink-3); margin-top:2px;}
+  .bus-badge{font-size:10px; font-weight:700; padding:2px 9px; border-radius:999px; white-space:nowrap;}
+  .bus-badge.best{background:rgba(12,163,12,.12); color:var(--st-good);}
+  .bus-badge.std{background:var(--wash); color:var(--s1);}
+  .bus-badge.bad{background:var(--crit-wash); color:var(--st-crit);}
+  .ppflow{display:flex; align-items:center; gap:5px; flex-wrap:wrap; margin-top:10px; font-size:11px; color:var(--ink-3);}
+  .ppflow .pf{width:22px; height:22px; border-radius:6px; border:1.5px solid; display:inline-flex; align-items:center; justify-content:center; font-size:10.5px; font-weight:700;}
+  .modal-bg{position:fixed; inset:0; background:rgba(0,0,0,.55); display:none; z-index:30; overflow:auto; padding:4vh 16px;}
+  .modal-bg.show{display:block;}
+  .modal{max-width:680px; margin:0 auto; background:var(--surface-1); border:1px solid var(--ring); border-radius:14px; padding:20px 22px; color:var(--ink-1);}
+  .modal-head{display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;}
+  .modal-head h2{font-size:16px; font-weight:700;}
+  .modal h4{font-size:13px; font-weight:700; margin:16px 0 6px; color:var(--s1);}
+  .modal p{font-size:12.5px; line-height:1.65; color:var(--ink-1); margin:4px 0;}
+  .modal .frm{display:block; background:var(--page); border:1px solid var(--grid); border-radius:8px; padding:8px 10px; font-size:12px; font-family:ui-monospace,Consolas,monospace; line-height:1.7; margin:6px 0; overflow-x:auto; white-space:pre; font-variant-numeric:tabular-nums;}
+  .modal .note{font-size:11.5px; color:var(--ink-3); line-height:1.6;}
+  .tooltip{position:fixed; z-index:10; pointer-events:none; background:var(--ink-1); color:var(--page); font-size:12px; padding:6px 10px; border-radius:7px; opacity:0; transition:opacity .08s; font-variant-numeric:tabular-nums; white-space:nowrap;}
+  footer.ft{margin-top:18px; font-size:11.5px; color:var(--ink-3); line-height:1.65;}
+  a{color:var(--s1);}
+  .lenovo-logo{display:inline-block; background:#E2231A; color:#fff; font-weight:700; font-size:15px; letter-spacing:.3px; padding:3px 12px 5px; border-radius:2px; margin-right:10px; vertical-align:2px; font-family:system-ui,sans-serif;}
+  input[type=text]{width:100%; padding:7px 9px; font-size:13px; border:1px solid var(--baseline); border-radius:8px; background:var(--surface-1); color:var(--ink-1);}
+  /* ===== v5:E2E 磁貼與平台比較 ===== */
+  .tile.hi{border-color:var(--s1); background:var(--wash);}
+  .tile.hi .v{color:var(--s1);}
+  table.mm tr.cur td{color:var(--ink-2);}
+  table.mm tr.hl td{background:var(--wash);}
+  .cmp-fast{color:var(--st-good); font-weight:700;}
+  .cmp-slow{color:var(--st-serious); font-weight:700;}
+  .cmp-scroll{overflow-x:auto;}
+  #cmpTable{min-width:620px;}
+  #cmpTable td.num, #cmpTable th{white-space:nowrap;}
+</style>
+</head>
+<body>
+<div class="viz-root" id="root">
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1><span class="lenovo-logo">lenovo</span>LLM Sizer <span style="font-size:12px;color:var(--s1);font-weight:700">v5</span></h1>
+      <div class="sub" id="subT"></div>
+    </div>
+    <div class="hbtns">
+      <button class="theme-btn lang" id="langBtn">EN</button>
+      <button class="theme-btn" id="themeBtn">🌓</button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <!-- ===== 左:輸入 ===== -->
+    <div class="card">
+      <div class="tabs">
+        <button id="tabInf" class="on"></button>
+        <button id="tabFt"></button>
+        <button id="tabMulti"></button>
+      </div>
+
+      <div id="singleModelWrap">
+      <label class="f" id="modelL"></label>
+      <select id="model"></select>
+      <div class="refresh-row">
+        <button class="refresh-btn" id="refreshBtn"></button>
+        <div class="refresh-st" id="refreshSt"></div>
+      </div>
+      <div class="refresh-row">
+        <input type="text" id="customModel">
+        <button class="refresh-btn" id="customAdd"></button>
+      </div>
+      <div class="refresh-st" id="customSt"></div>
+      <div class="minfo" id="minfo"></div>
+      </div>
+
+      <!-- 多模型工作負載清單 -->
+      <div id="multiWrap" style="display:none">
+        <label class="f" id="wlTitle"></label>
+        <div class="hint" id="wlHint"></div>
+        <div id="wlList"></div>
+        <button class="refresh-btn" id="wlAdd" style="margin-top:8px; width:100%"></button>
+      </div>
+
+      <div class="row2">
+        <div>
+          <label class="f" id="wqL"></label>
+          <select id="wq"></select>
+        </div>
+        <div id="kvqWrap">
+          <label class="f" id="kvqL"></label>
+          <select id="kvq"></select>
+        </div>
+      </div>
+      <div class="hint" id="quantHint"></div>
+
+      <div id="kvOffWrap">
+        <label class="f" id="kvOffL"></label>
+        <select id="kvOff">
+          <option value="none" selected></option>
+          <option value="lmcache"></option>
+          <option value="dynamo"></option>
+        </select>
+        <div id="kvOffParams" style="display:none">
+          <div class="row2" style="margin-top:8px">
+            <div><label class="f" style="margin-top:0"><span id="hotL"></span>:<span class="seqval" id="hotVal">40</span>%</label><input type="range" id="hotFrac" min="10" max="100" step="5" value="40"></div>
+            <div><label class="f" style="margin-top:0"><span id="hitL"></span>:<span class="seqval" id="hitVal">60</span>%</label><input type="range" id="hitRate" min="0" max="90" step="5" value="60"></div>
+          </div>
+          <div class="hint" id="kvOffHint"></div>
+        </div>
+      </div>
+
+      <div id="specWrap">
+        <div class="chk"><input type="checkbox" id="specDec"><span id="specL"></span></div>
+        <div id="specParams" style="display:none">
+          <label class="f" style="margin-top:4px"><span id="specAccL"></span>:<span class="seqval" id="specAccVal">70</span>%</label>
+          <input type="range" id="specAcc" min="50" max="90" step="5" value="70">
+          <div class="hint" id="specHint"></div>
+        </div>
+      </div>
+
+      <div id="ioWrap">
+        <div class="row2" style="align-items:end">
+          <div>
+            <label class="f" id="ctxL"></label>
+            <input type="number" id="seqNum" min="256" step="256" value="8192">
+          </div>
+          <div id="outWrap">
+            <label class="f" id="outL"></label>
+            <input type="number" id="outTok" min="0" step="256" value="1024">
+          </div>
+        </div>
+        <input type="range" id="seq" min="10" max="17" step="0.25" value="13" style="margin-top:8px">
+        <div class="hint" id="ctxHint"></div>
+      </div>
+
+      <div class="row2">
+        <div>
+          <label class="f" id="batchL"></label>
+          <input type="number" id="batch" min="1" max="512" value="1">
+        </div>
+        <div id="usersWrap">
+          <label class="f" id="usersL"></label>
+          <input type="number" id="users" min="1" max="1024" value="1">
+        </div>
+      </div>
+
+      <div id="ftOnly" style="display:none">
+        <label class="f" id="methodL"></label>
+        <select id="method">
+          <option value="lora" selected>LoRA</option>
+          <option value="qlora"></option>
+          <option value="full"></option>
+        </select>
+        <div class="row2">
+          <div>
+            <label class="f">LoRA rank</label>
+            <input type="number" id="rank" min="4" max="256" value="16">
+          </div>
+          <div>
+            <label class="f">Optimizer</label>
+            <select id="opt">
+              <option value="adamw" selected>AdamW (FP32)</option>
+              <option value="adamw8">AdamW 8-bit</option>
+            </select>
+          </div>
+        </div>
+        <div class="chk"><input type="checkbox" id="ckpt" checked><span id="ckptL"></span></div>
+        <div class="row2">
+          <div>
+            <label class="f" id="samplesL"></label>
+            <input type="number" id="samples" min="100" step="100" value="10000">
+          </div>
+          <div>
+            <label class="f">Epochs</label>
+            <input type="number" id="epochs" min="1" max="20" value="3">
+          </div>
+        </div>
+      </div>
+
+      <label class="f" id="hwL" style="margin-top:16px; border-top:1px solid var(--grid); padding-top:12px;"></label>
+      <label class="f" style="margin-top:6px">GPU</label>
+      <select id="gpu"></select>
+      <div class="refresh-row">
+        <button class="refresh-btn" id="gpuRefreshBtn"></button>
+        <div class="refresh-st" id="gpuRefreshSt"></div>
+      </div>
+      <div class="hint" id="gpuHint"></div>
+
+      <div id="runtimeWrap">
+        <label class="f" id="runtimeL"></label>
+        <select id="runtime">
+          <option value="auto"></option>
+          <option value="vllm">vLLM</option>
+          <option value="sglang">SGLang</option>
+          <option value="trtllm">TensorRT-LLM</option>
+          <option value="llamacpp">llama.cpp</option>
+          <option value="ollama">Ollama</option>
+          <option value="hf">HF Transformers</option>
+          <option value="generic"></option>
+        </select>
+        <div class="hint" id="runtimeHint"></div>
+      </div>
+
+      <div class="tabs mini" id="topoTabs">
+        <button id="tabRig" class="on"></button>
+        <button id="tabCluster"></button>
+      </div>
+
+      <!-- 單機 -->
+      <div id="rigWrap">
+        <div class="row2">
+          <div>
+            <label class="f" id="nGpuL"></label>
+            <select id="nGpu"></select>
+          </div>
+          <div>
+            <label class="f" id="icL"></label>
+            <select id="interconnect"></select>
+          </div>
+        </div>
+        <div id="stratWrap">
+        <label class="f"><span id="stratL"></span> <span style="font-weight:400;color:var(--ink-3)" id="stratL2"></span></label>
+        <select id="strategy">
+          <option value="tp"></option>
+          <option value="pp" selected></option>
+          <option value="replica"></option>
+        </select>
+        <span class="strat-badge" id="stratBadge"></span>
+        <div class="hint" id="stratHint"></div>
+        </div>
+      </div>
+
+      <!-- 集群 -->
+      <div id="clusterWrap" style="display:none">
+        <div class="row2">
+          <div>
+            <label class="f" id="nodesL"></label>
+            <input type="number" id="nodes" min="1" max="64" value="2">
+          </div>
+          <div>
+            <label class="f" id="perNodeL"></label>
+            <select id="perNode"></select>
+          </div>
+        </div>
+        <div class="row2" id="tpppRow">
+          <div>
+            <label class="f" id="tpL"></label>
+            <input type="number" id="tpDim" min="1" max="72" value="8">
+          </div>
+          <div>
+            <label class="f" id="ppL"></label>
+            <input type="number" id="ppDim" min="1" max="64" value="1">
+          </div>
+        </div>
+        <div class="row2">
+          <div id="dpWrap">
+            <label class="f" id="dpL"></label>
+            <input type="text" id="dpShow" readonly style="background:var(--wash); font-weight:700;">
+          </div>
+          <div>
+            <label class="f" id="inodeL"></label>
+            <select id="internode"></select>
+          </div>
+        </div>
+        <div id="ic2Wrap">
+          <label class="f" id="icL2"></label>
+          <select id="interconnect2"></select>
+        </div>
+        <div class="hint" id="dpHint"></div>
+        <div class="hint" id="ftShardHint" style="display:none"></div>
+        <div class="dp-line" id="dpLine"></div>
+        <span class="strat-badge" id="topoBadge" style="display:none"></span>
+        <div class="err-card" id="topoErr" style="display:none">
+          <div id="topoErrMsg"></div>
+          <button class="fix-btn" id="fixBtn"></button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== 右:結果 ===== -->
+    <div>
+      <div class="card">
+        <div class="status-line">
+          <div class="hero"><span id="totalGB">—</span> <small>GB / <span id="capGB">—</span> GB<span id="capTag"></span></small></div>
+          <span class="badge" id="badge">—</span>
+        </div>
+        <div class="meter" id="meter"><div class="meter-inner" id="meterInner"></div><div class="capline" id="capline" style="display:none"></div></div>
+        <div class="cap-note"><span>0</span><span id="overNote"></span><span id="capNote"></span></div>
+        <table class="leg" id="legend"></table>
+        <div style="margin-top:10px; font-size:12px;"><a href="#" id="explainLink"></a></div>
+      </div>
+
+      <div class="card">
+        <div class="tiles" id="tiles"></div>
+      </div>
+
+      <div class="card" id="cmpCard">
+        <h3 id="cmpTitle"></h3>
+        <div class="hint" id="cmpSub"></div>
+        <div class="cmp-scroll"><table class="mm" id="cmpTable"></table></div>
+        <label class="f" id="measL"></label>
+        <input type="number" id="measE2E" min="0" step="1">
+        <div class="hint" id="measHint"></div>
+        <div class="srv-note" id="cmpNote"></div>
+      </div>
+
+      <div class="card" id="energyCard">
+        <h3 id="energyTitle" style="margin:0 0 8px; font-size:14px;"></h3>
+        <div class="row2" style="grid-template-columns:1fr 1fr 1fr;">
+          <div><label class="f" style="margin-top:0" id="elecL"></label><input type="number" id="elecPrice" min="0" step="0.1" value="4.0"></div>
+          <div><label class="f" style="margin-top:0" id="pueL"></label><input type="number" id="pue" min="1" max="3" step="0.05" value="1.3"></div>
+          <div><label class="f" style="margin-top:0" id="co2L"></label><input type="number" id="co2kg" min="0" step="0.01" value="0.474"></div>
+        </div>
+        <div class="tiles" id="energyTiles" style="margin-top:10px"></div>
+        <div class="hint" id="energyNote"></div>
+      </div>
+
+      <div class="card" id="srvCard">
+        <div class="topo-head"><h3 id="srvTitle"></h3><button class="refresh-btn" id="srvRefreshBtn"></button></div>
+        <div class="refresh-st" id="srvRefreshSt"></div>
+        <div class="hint" id="srvSub"></div>
+        <table class="srv" id="srvTable"></table>
+        <div class="srv-note" id="srvNote"></div>
+      </div>
+
+      <div class="card" id="swCard" style="display:none">
+        <div class="topo-head"><h3 id="swTitle"></h3><button class="refresh-btn" id="swRefreshBtn"></button></div>
+        <div class="refresh-st" id="swRefreshSt"></div>
+        <div class="hint" id="swSub"></div>
+        <table class="srv" id="swTable"></table>
+        <div class="srv-note" id="swNote"></div>
+      </div>
+      <div class="card" id="topoCard">
+        <div class="topo-head">
+          <h3 id="topoTitle"></h3>
+          <div class="topo-sum">
+            <span class="mtag hl" id="topoSum1"></span>
+            <span class="mtag" id="topoSum2"></span>
+            <span class="view-tabs" id="viewTabs" style="display:none">
+              <button id="viewCompact" class="on"></button><button id="viewFull"></button>
+            </span>
+          </div>
+        </div>
+        <div id="topoBody"></div>
+      </div>
+
+
+      <footer class="ft" id="ftnote"></footer>
+      <footer class="ft" id="about" style="border-top:1px solid var(--grid); padding-top:10px"></footer>
+    </div>
+  </div>
+</div>
+<div class="tooltip" id="tt"></div>
+<div class="modal-bg" id="modalBg">
+  <div class="modal">
+    <div class="modal-head"><h2 id="modalTitle"></h2><button class="theme-btn" id="modalClose">✕</button></div>
+    <div id="modalBody"></div>
+  </div>
+</div>
+</div>
+
+<script>
+// ===== LLM Sizer v5 — 純計算模組(無 DOM 依賴,可用 node 測試:見 tests/engine.test.js) =====
+// 版本資訊:每週排程更新時同步修改(apxml = 已對照的 apxml VRAM Calculator 版本)
+const SIZER_META = { version:"5.0", updated:"2026-12-14", apxml:{ version:"v4.9", date:"2026-12-01" } };
+// 記憶體以 GB (1e9 bytes) 顯示;內部以 bytes 計算。params/active 單位:十億 (B)。
+// attn: "gqa" | "mla" | "swa" | "linear" | "mamba" | "csa"
+//   csa:    {elems} → 壓縮稀疏注意力(DeepSeek V4 的 CSA/HCA):每 token 等效 KV 元素數(依 config 的 compress_ratios 推估)
+//   activePrefill: 非對稱架構(DeepSeek V4.1 CED)prefill 階段的啟用參數;省略時 = active
+//   also: 視為同一筆的其他 HF repo(舊版/量化版),線上刷新時不重複加入
+//   mla:    {latent, rope} → 每層每 token 存 latent+rope 個元素(單份)
+//   swa:    {window, localFrac} → localFrac 的層只存 min(seq, window)
+//   linear: {fullAttnFrac} → 只有 fullAttnFrac 的層有 KV cache(線性層狀態為 O(1),忽略)
+//   mamba:  {attnFrac} → 只有 attnFrac 的層是注意力層(其餘 Mamba,狀態忽略)
+//   kvDim: 每個 KV head 的 (K+V) 維度和;省略時 = 2×hd
+// est:true = 部分架構參數為估計值
+
+const MODELS = [
+ // ---- Qwen (Alibaba) ----
+ { family:"Qwen", key:"qwen4-35b", name:"Qwen4-35B-A3B", repo:"Qwen/Qwen4-35B-A3B", also:["Qwen/Qwen4-35B-A3B-FP8"], date:"2026-12", params:57, active:3, layers:40, hidden:2048, inter:512, heads:16, kv:2, hd:256, vocab:248320, attn:"linear", linear:{fullAttnFrac:0.25}, ctx:1048576, modality:"multi", moe:true, license:"Apache-2.0", feature:"Qwen4 首款開源權重:Gated DeltaNet 線性+Qwen Sparse Attention 混合,256 專家取 8+1,原生 1M 上下文;權重合計 57B(35B 主體+20B n-gram embedding+2B MTP)" },
+ { family:"Qwen", key:"qwen3.8-flash-next", name:"Qwen3.8-Flash-Next (180B-A6B)", repo:"Qwen/Qwen3.8-Flash-Next", also:["Qwen/Qwen3.8-Flash-Next-FP8"], date:"2026-08", params:180, active:6, layers:48, hidden:2560, inter:640, heads:24, kv:2, hd:256, vocab:248320, attn:"linear", linear:{fullAttnFrac:0.25}, ctx:262144, modality:"multi", moe:true, license:"Qwen Community 1.0", feature:"Qwen4 架構先行版:512 專家取 10+1、稀疏注意力 QSA;權重合計 180B(125B 主體+51B n-gram+4B MTP),256K 上下文(可延伸至 1M);授權為 Qwen Community,商用前請確認" },
+ { family:"Qwen", key:"qwen3.8-27b", name:"Qwen3.8-27B (dense)", repo:"Qwen/Qwen3.8-27B", also:["Qwen/Qwen3.8-27B-FP8"], date:"2026-08", params:27, active:null, layers:64, hidden:5120, inter:17408, heads:24, kv:4, hd:256, vocab:248320, attn:"linear", linear:{fullAttnFrac:0.25}, ctx:262144, modality:"multi", moe:false, license:"Apache-2.0", feature:"Qwen3.6-27B 的後繼:同架構 dense 多模態,agent/編碼基準大幅提升,推理強度可調;256K 上下文(可延伸至 1M)" },
+ { family:"Qwen", key:"qwen3.8-2.4t", name:"Qwen3.8-2.4T-A95B", repo:"Qwen/Qwen3.8-2.4T-A95B", also:["Qwen/Qwen3.8-2.4T-A95B-FP8"], date:"2026-08", params:2400, active:95, layers:92, hidden:8192, inter:2048, heads:64, kv:4, hd:256, vocab:248320, attn:"linear", linear:{fullAttnFrac:0.25}, ctx:262144, modality:"text", moe:true, license:"Qwen3.8-Max License", feature:"Qwen 最大的開源權重:2.4T MoE(512 專家取 10+1),純文字,長程 agent/編碼;授權為專屬條款,商用前請確認" },
+ { family:"Qwen", key:"qwen3.6-35b", name:"Qwen3.6-35B-A3B", repo:"Qwen/Qwen3.6-35B-A3B", date:"2026-04", params:35, active:3, layers:40, hidden:2048, inter:4096, heads:16, kv:2, hd:256, vocab:248320, attn:"linear", linear:{fullAttnFrac:0.25}, ctx:262144, modality:"multi", moe:true, license:"Apache-2.0", feature:"3B 活躍參數的多模態 MoE+MTP,本地部署 CP 值王" },
+ { family:"Qwen", key:"qwen3.6-27b", name:"Qwen3.6-27B (dense)", repo:"Qwen/Qwen3.6-27B", date:"2026-04", params:27, active:null, layers:64, hidden:5120, inter:17408, heads:24, kv:4, hd:256, vocab:248320, attn:"linear", linear:{fullAttnFrac:0.25}, ctx:262144, modality:"multi", moe:false, license:"Apache-2.0", feature:"Dense+線性混合注意力,KV cache 極省的多模態中杯" },
+ { family:"Qwen", key:"qwen3.5-397b", name:"Qwen3.5-397B-A17B", repo:"Qwen/Qwen3.5-397B-A17B", date:"2026-02", params:397, active:17, layers:60, hidden:4096, inter:10240, heads:32, kv:2, hd:256, vocab:248320, attn:"linear", linear:{fullAttnFrac:0.25}, ctx:262144, modality:"multi", moe:true, license:"Apache-2.0", feature:"Qwen3.5 開源旗艦:線性混合注意力+原生視覺多模態 MoE" },
+ { family:"Qwen", key:"qwen3-next-80b", name:"Qwen3-Next-80B-A3B", repo:"Qwen/Qwen3-Next-80B-A3B-Instruct", date:"2025-09", params:80, active:3, layers:48, hidden:2048, inter:5120, heads:16, kv:2, hd:256, vocab:151936, attn:"linear", linear:{fullAttnFrac:0.25}, ctx:262144, modality:"text", moe:true, license:"Apache-2.0", feature:"Gated DeltaNet 線性注意力+超稀疏 MoE,僅 1/4 層需 KV" },
+ { family:"Qwen", key:"qwen3-235b-2507", name:"Qwen3-235B-A22B-2507", repo:"Qwen/Qwen3-235B-A22B-Instruct-2507", date:"2025-07", params:235, active:22, layers:94, hidden:4096, inter:12288, heads:64, kv:4, hd:128, vocab:151936, attn:"gqa", ctx:262144, modality:"text", moe:true, license:"Apache-2.0", feature:"Qwen3 旗艦 MoE 2507 更新,原生 256K 上下文" },
+ { family:"Qwen", key:"qwen3-30b-2507", name:"Qwen3-30B-A3B-2507", repo:"Qwen/Qwen3-30B-A3B-Instruct-2507", date:"2025-07", params:30.5, active:3.3, layers:48, hidden:2048, inter:6144, heads:32, kv:4, hd:128, vocab:151936, attn:"gqa", ctx:262144, modality:"text", moe:true, license:"Apache-2.0", feature:"消費級顯卡最愛的輕量 MoE,256K 上下文" },
+ // ---- DeepSeek ----
+ { family:"DeepSeek", key:"ds-v4.1-flash", name:"DeepSeek-V4.1-Flash-1017 (763B-A16B)", repo:"deepseek-ai/DeepSeek-V4.1-Flash-1017", also:["deepseek-ai/DeepSeek-V4.1-Flash"], date:"2026-10", params:763, active:16, activePrefill:8, layers:40, hidden:5120, inter:2304, heads:64, kv:1, hd:512, vocab:129280, attn:"csa", csa:{elems:1320}, ctx:1048576, modality:"multi", moe:true, license:"MIT", est:true, feature:"Causal Encoder-Decoder 非對稱架構:prefill 只啟用 8B、decode 16B;HF 權重合計 763B(552B 主體+Engram n-gram 記憶表等),原生 FP8+FP4 專家,圖文多模態,1M 上下文;KV 約為 V4-Flash 的 1/4(估計值)" },
+ { family:"DeepSeek", key:"ds-v4-pro", name:"DeepSeek-V4-Pro-0813 (1.7T-A49B)", repo:"deepseek-ai/DeepSeek-V4-Pro-0813", also:["deepseek-ai/DeepSeek-V4-Pro","deepseek-ai/DeepSeek-V4-Pro-DSpark"], date:"2026-08", params:1700, active:49, layers:61, hidden:7168, inter:3072, heads:128, kv:1, hd:512, vocab:129280, attn:"csa", csa:{elems:7400}, ctx:1048576, modality:"text", moe:true, license:"MIT", est:true, feature:"V4-Pro 正式版(取代 4 月 Preview):CSA/HCA 壓縮稀疏注意力+DSpark 投機解碼模組,原生 FP8+FP4 專家,1M 上下文;KV 依 config 的壓縮比(28 層 ÷4、29 層 ÷128)推估" },
+ { family:"DeepSeek", key:"ds-v4-flash", name:"DeepSeek-V4-Flash-0731 (304B-A13B)", repo:"deepseek-ai/DeepSeek-V4-Flash-0731", also:["deepseek-ai/DeepSeek-V4-Flash","deepseek-ai/DeepSeek-V4-Flash-DSpark"], date:"2026-07", params:304, active:13, layers:43, hidden:4096, inter:2048, heads:64, kv:1, hd:512, vocab:129280, attn:"csa", csa:{elems:5272}, ctx:1048576, modality:"text", moe:true, license:"MIT", est:true, feature:"V4-Flash 正式版:同 CSA/HCA 架構+DSpark 投機解碼模組,原生 FP8+FP4 專家,1M 上下文;KV 依 config 的壓縮比(20 層 ÷4、19 層 ÷128)推估" },
+ { family:"DeepSeek", key:"ds-v3.2", name:"DeepSeek-V3.2 (685B-A37B)", repo:"deepseek-ai/DeepSeek-V3.2", date:"2025-12", params:685, active:37, layers:61, hidden:7168, inter:18432, heads:128, kv:128, hd:192, vocab:129280, attn:"mla", mla:{latent:512, rope:64}, ctx:163840, modality:"text", moe:true, license:"MIT", feature:"MLA + DSA 稀疏注意力(lightning indexer),長文本降本" },
+ { family:"DeepSeek", key:"ds-v3.1", name:"DeepSeek-V3.1 (685B-A37B)", repo:"deepseek-ai/DeepSeek-V3.1", date:"2025-08", params:685, active:37, layers:61, hidden:7168, inter:18432, heads:128, kv:128, hd:192, vocab:129280, attn:"mla", mla:{latent:512, rope:64}, ctx:163840, modality:"text", moe:true, license:"MIT", feature:"單一模型混合思考(think/non-think),agent 強化" },
+ { family:"DeepSeek", key:"ds-r1-0528", name:"DeepSeek-R1-0528 (685B-A37B)", repo:"deepseek-ai/DeepSeek-R1-0528", date:"2025-05", params:685, active:37, layers:61, hidden:7168, inter:18432, heads:128, kv:128, hd:192, vocab:129280, attn:"mla", mla:{latent:512, rope:64}, ctx:163840, modality:"text", moe:true, license:"MIT", feature:"R1 推理特化更新版(V3 架構),減幻覺、強化工具呼叫" },
+ // ---- GLM (Zhipu / Z.ai) ----
+ { family:"GLM", key:"glm-5.3", name:"GLM-5.3 (753B-A40B)", repo:"zai-org/GLM-5.3", also:["zai-org/GLM-5.3-BF16"], date:"2026-08", params:753, active:40, layers:78, hidden:6144, inter:12288, heads:64, kv:64, hd:192, vocab:154880, attn:"mla", mla:{latent:512, rope:64}, ctx:1048576, modality:"text", moe:true, license:"GLM-5.3 License", est:true, feature:"與 GLM-5.2 同底座,後訓練強化編碼與長程任務,1M 上下文;授權改為專屬條款(非 MIT),商用前請確認" },
+ { family:"GLM", key:"glm-5.3-flash", name:"GLM-5.3-Flash (320B-A18B)", repo:"zai-org/GLM-5.3-Flash", also:["zai-org/GLM-5.3-Flash-BF16"], date:"2026-08", params:320, active:18, layers:45, hidden:4096, inter:12288, heads:64, kv:64, hd:256, vocab:154880, attn:"mla", mla:{latent:512, rope:0, frac:0.244}, ctx:1048576, modality:"multi", moe:true, license:"MIT", feature:"GLM-5 系列首個原生多模態:稀疏+KDA 線性混合注意力(45 層僅 11 層存 KV)、mHC 超連接,1M 上下文" },
+ { family:"GLM", key:"glm-5.2", name:"GLM-5.2 (753B-A40B)", repo:"zai-org/GLM-5.2", date:"2026-06", params:753, active:40, layers:78, hidden:6144, inter:12288, heads:64, kv:64, hd:256, vocab:154880, attn:"mla", mla:{latent:512, rope:64}, ctx:1048576, modality:"text", moe:true, license:"MIT", est:true, feature:"1M 上下文,IndexShare 稀疏注意力,長程 agent 旗艦" },
+ { family:"GLM", key:"glm-5", name:"GLM-5 (744B-A40B)", repo:"zai-org/GLM-5", date:"2026-02", params:744, active:40, layers:78, hidden:6144, inter:12288, heads:64, kv:64, hd:256, vocab:154880, attn:"mla", mla:{latent:512, rope:64}, ctx:202752, modality:"text", moe:true, license:"MIT", feature:"MLA + DSA 稀疏注意力,28.5T tokens 預訓練旗艦" },
+ { family:"GLM", key:"glm-4.7-flash", name:"GLM-4.7-Flash (31B-A3B)", repo:"zai-org/GLM-4.7-Flash", date:"2026-01", params:31, active:3, layers:47, hidden:2048, inter:10240, heads:20, kv:20, hd:256, vocab:154880, attn:"mla", mla:{latent:512, rope:64}, ctx:202752, modality:"text", moe:true, license:"MIT", feature:"輕量 MoE 改用 MLA 壓縮 KV,本地編碼/agent 首選" },
+ { family:"GLM", key:"glm-4.7", name:"GLM-4.7 (355B-A32B)", repo:"zai-org/GLM-4.7", date:"2025-12", params:355, active:32, layers:92, hidden:5120, inter:12288, heads:96, kv:8, hd:128, vocab:151552, attn:"gqa", ctx:202752, modality:"text", moe:true, license:"MIT", feature:"Interleaved/Preserved Thinking,agentic 編碼旗艦" },
+ { family:"GLM", key:"glm-4.6", name:"GLM-4.6 (355B-A32B)", repo:"zai-org/GLM-4.6", date:"2025-10", params:355, active:32, layers:92, hidden:5120, inter:12288, heads:96, kv:8, hd:128, vocab:151552, attn:"gqa", ctx:202752, modality:"text", moe:true, license:"MIT", feature:"上下文 128K→200K,編碼與 agent 能力強化" },
+ { family:"GLM", key:"glm-4.5", name:"GLM-4.5 (355B-A32B)", repo:"zai-org/GLM-4.5", date:"2025-07", params:355, active:32, layers:92, hidden:5120, inter:12288, heads:96, kv:8, hd:128, vocab:151552, attn:"gqa", ctx:131072, modality:"text", moe:true, license:"MIT", feature:"MoE 旗艦,混合思考模式,agentic/推理/編碼三合一" },
+ { family:"GLM", key:"glm-4.5-air", name:"GLM-4.5-Air (106B-A12B)", repo:"zai-org/GLM-4.5-Air", date:"2025-07", params:106, active:12, layers:46, hidden:4096, inter:10944, heads:96, kv:8, hd:128, vocab:151552, attn:"gqa", ctx:131072, modality:"text", moe:true, license:"MIT", feature:"輕量 MoE,消費級硬體可部署的 agentic 模型" },
+ // ---- Kimi (Moonshot) ----
+ { family:"Kimi", key:"kimi-k2.6", name:"Kimi K2.6 (1T-A32B)", repo:"moonshotai/Kimi-K2.6", date:"2026-04", params:1000, active:32, layers:61, hidden:7168, inter:18432, heads:64, kv:64, hd:192, vocab:163840, attn:"mla", mla:{latent:512, rope:64}, ctx:262144, modality:"multi", moe:true, license:"Modified MIT", feature:"原生多模態 agentic:長程編碼、最多 300 個子代理的 agent swarm,原生 INT4" },
+ { family:"Kimi", key:"kimi-k3", name:"Kimi K3 (2.8T-A104B)", repo:"moonshotai/Kimi-K3", date:"2026-07", params:2800, active:104, layers:93, hidden:7168, inter:18432, heads:96, kv:96, hd:128, vocab:160000, attn:"mla", mla:{latent:512, rope:64, frac:0.258}, ctx:1048576, modality:"multi", moe:true, license:"Kimi K3 License", est:true, feature:"首個開源 3T 級模型:KDA 線性+Gated MLA 混合(93 層僅 24 層存 KV),896 專家取 16+2 shared,原生 MXFP4,文/圖/視訊多模態,1M 上下文" },
+ { family:"Kimi", key:"kimi-k2.7", name:"Kimi K2.7-Code", repo:"moonshotai/Kimi-K2.7-Code", date:"2026-06", params:1000, active:32, layers:61, hidden:7168, inter:18432, heads:64, kv:64, hd:192, vocab:163840, attn:"mla", mla:{latent:512, rope:64}, ctx:262144, modality:"multi", moe:true, license:"Modified MIT", feature:"編碼特化,推理 token 省 ~30%" },
+ { family:"Kimi", key:"kimi-k2.5", name:"Kimi K2.5 (1T-A32B)", repo:"moonshotai/Kimi-K2.5", date:"2026-01", params:1000, active:32, layers:61, hidden:7168, inter:18432, heads:64, kv:64, hd:192, vocab:163840, attn:"mla", mla:{latent:512, rope:64}, ctx:262144, modality:"multi", moe:true, license:"Modified MIT", feature:"K2 底座+MoonViT 原生多模態(圖/視訊),agent swarm" },
+ { family:"Kimi", key:"kimi-k2-think", name:"Kimi K2 Thinking", repo:"moonshotai/Kimi-K2-Thinking", date:"2025-11", params:1000, active:32, layers:61, hidden:7168, inter:18432, heads:64, kv:64, hd:192, vocab:163840, attn:"mla", mla:{latent:512, rope:64}, ctx:262144, modality:"text", moe:true, license:"Modified MIT", feature:"原生 INT4(QAT)推理模型,200+ 步連續工具呼叫" },
+ { family:"Kimi", key:"kimi-k2", name:"Kimi K2 (1T-A32B)", repo:"moonshotai/Kimi-K2-Instruct", date:"2025-07", params:1000, active:32, layers:61, hidden:7168, inter:18432, heads:64, kv:64, hd:192, vocab:163840, attn:"mla", mla:{latent:512, rope:64}, ctx:131072, modality:"text", moe:true, license:"Modified MIT", feature:"1T MoE agentic 旗艦,工具使用/編碼強" },
+ // ---- MiMo (Xiaomi) ----
+ { family:"MiMo", key:"mimo-v2.6-pro", name:"MiMo-V2.6-Pro (1T-A42B)", repo:"XiaomiMiMo/MiMo-V2.6-Pro-RL", also:["XiaomiMiMo/MiMo-V2.6-Pro-MOPD"], date:"2026-09", params:1020, active:42, layers:70, hidden:6144, inter:16384, heads:128, kv:8, hd:192, kvDim:320, vocab:152576, attn:"swa", swa:{window:128, localFrac:0.857}, ctx:1048576, modality:"multi", moe:true, license:"MIT", feature:"沿用 V2.5-Pro 架構(60 滑窗+10 全域層)再經大規模混合 RL,全模態(文/圖/視訊/音訊),agent/編碼基準大幅提升,1M 上下文" },
+ { family:"MiMo", key:"mimo-v2.6-flash", name:"MiMo-V2.6-Flash (~310B-A15B)", repo:"XiaomiMiMo/MiMo-V2.6-Flash-RL", also:["XiaomiMiMo/MiMo-V2.6-Flash-MOPD"], date:"2026-09", params:310, active:15, layers:48, hidden:4096, inter:16384, heads:64, kv:4, hd:192, kvDim:320, vocab:152576, attn:"swa", swa:{window:128, localFrac:0.8125}, ctx:1048576, modality:"multi", moe:true, license:"MIT", est:true, feature:"V2.6 輕量版(39 滑窗+9 全域層,256 專家取 8),全模態,1M 上下文;官方未列參數量,沿用 V2.5 的 310B-A15B 估計" },
+ { family:"MiMo", key:"mimo-v2.5", name:"MiMo-V2.5 (310B-A15B)", repo:"XiaomiMiMo/MiMo-V2.5", date:"2026-04", params:310, active:15, layers:48, hidden:4096, inter:16384, heads:64, kv:8, hd:128, kvDim:320, vocab:151680, attn:"swa", swa:{window:128, localFrac:0.8125}, ctx:1048576, modality:"multi", moe:true, license:"MIT", feature:"全模態(文/圖/視訊/音訊),1M 上下文" },
+ { family:"MiMo", key:"mimo-v2.5-pro", name:"MiMo-V2.5-Pro (1T-A42B)", repo:"XiaomiMiMo/MiMo-V2.5-Pro", date:"2026-04", params:1020, active:42, layers:70, hidden:6144, inter:16384, heads:128, kv:8, hd:128, kvDim:320, vocab:151680, attn:"swa", swa:{window:128, localFrac:0.857}, ctx:1048576, modality:"text", moe:true, license:"MIT", feature:"開源 1T 俱樂部,6:1 滑窗+MTP 三倍解碼" },
+ { family:"MiMo", key:"mimo-v2-flash", name:"MiMo-V2-Flash (309B-A15B)", repo:"XiaomiMiMo/MiMo-V2-Flash", date:"2025-12", params:309, active:15, layers:48, hidden:4096, inter:16384, heads:64, kv:8, hd:128, kvDim:320, vocab:151680, attn:"swa", swa:{window:128, localFrac:0.8125}, ctx:262144, modality:"text", moe:true, license:"MIT", feature:"128-token 極小滑窗+5:1 混合注意力,推理吞吐怪物" },
+ { family:"MiMo", key:"mimo-vl-7b", name:"MiMo-VL-7B-2508", repo:"XiaomiMiMo/MiMo-VL-7B-RL-2508", date:"2025-08", params:8, active:null, layers:36, hidden:4096, inter:11008, heads:32, kv:8, hd:128, vocab:151680, attn:"gqa", ctx:32768, modality:"multi", moe:false, license:"MIT", feature:"7B 語言底座+原生解析度 ViT,思考開關" },
+ // ---- GPT-OSS (OpenAI) ----
+ { family:"GPT-OSS", key:"gpt-oss-120b", name:"GPT-OSS 120B (A5.1B)", repo:"openai/gpt-oss-120b", date:"2025-08", params:117, active:5.1, layers:36, hidden:2880, inter:11520, heads:64, kv:8, hd:64, vocab:201088, attn:"swa", swa:{window:128, localFrac:0.5}, ctx:131072, modality:"text", moe:true, license:"Apache-2.0", feature:"OpenAI 開源旗艦,原生 MXFP4 單卡 H100 可跑" },
+ { family:"GPT-OSS", key:"gpt-oss-20b", name:"GPT-OSS 20B (A3.6B)", repo:"openai/gpt-oss-20b", date:"2025-08", params:20.9, active:3.6, layers:24, hidden:2880, inter:11520, heads:64, kv:8, hd:64, vocab:201088, attn:"swa", swa:{window:128, localFrac:0.5}, ctx:131072, modality:"text", moe:true, license:"Apache-2.0", feature:"16GB 記憶體可跑,MXFP4 下僅約 12GB" },
+ // ---- Gemma (Google) ----
+ { family:"Gemma", key:"gemma-4-12b", name:"Gemma 4 12B", repo:"google/gemma-4-12B-it", date:"2026-06", params:11.95, active:null, layers:48, hidden:3840, inter:15360, heads:16, kv:8, hd:256, vocab:262144, attn:"swa", swa:{window:1024, localFrac:0.833}, ctx:262144, modality:"multi", moe:false, license:"Apache-2.0", feature:"Encoder-free 原生吃圖+音訊,16GB VRAM 可跑" },
+ { family:"Gemma", key:"gemma-4-31b", name:"Gemma 4 31B", repo:"google/gemma-4-31B-it", date:"2026-04", params:30.7, active:null, layers:60, hidden:5376, inter:21504, heads:32, kv:16, hd:256, vocab:262144, attn:"swa", swa:{window:1024, localFrac:0.833}, ctx:262144, modality:"multi", moe:false, license:"Apache-2.0", feature:"Gemma 4 dense 旗艦,256K 上下文,末段層共享 KV" },
+ { family:"Gemma", key:"gemma-4-26b-moe", name:"Gemma 4 26B-A4B (MoE)", repo:"google/gemma-4-26B-A4B-it", date:"2026-04", params:25.2, active:3.8, layers:30, hidden:2560, inter:10240, heads:16, kv:8, hd:256, vocab:262144, attn:"swa", swa:{window:1024, localFrac:0.833}, ctx:262144, modality:"multi", moe:true, license:"Apache-2.0", est:true, feature:"Gemma 首個 MoE:128 細粒度專家 top-8+shared" },
+ { family:"Gemma", key:"gemma-4-e4b", name:"Gemma 4 E4B", repo:"google/gemma-4-E4B-it", date:"2026-04", params:8, active:4.5, layers:42, hidden:2560, inter:10240, heads:8, kv:2, hd:256, vocab:262144, attn:"swa", swa:{window:512, localFrac:0.833}, ctx:131072, modality:"multi", moe:false, license:"Apache-2.0", feature:"PLE 端側全模態:8B 總參/4.5B 有效(active=有效參數)" },
+ // ---- Inkling (Thinking Machines) ----
+ { family:"Inkling", key:"inkling-2-small", name:"Inkling-2-Small (594B-A17B)", repo:"thinkingmachines/Inkling-2-Small", also:["thinkingmachines/Inkling-2-Small-MXFP8"], date:"2026-11", params:594, active:17, layers:48, hidden:4608, inter:2304, heads:48, kv:8, hd:128, vocab:201024, attn:"swa", swa:{window:1024, localFrac:0.833}, ctx:1048576, modality:"multi", moe:true, license:"Apache-2.0", feature:"Inkling 2 世代:384 專家取 8,40 局部+8 全域注意力層,以 NVFP4 原生精度訓練(另有 MXFP8),文+圖輸入,1M 上下文" },
+ { family:"Inkling", key:"inkling-2-mini", name:"Inkling-2-Mini (26B-A3.4B)", repo:"thinkingmachines/Inkling-2-Mini", date:"2026-11", params:26.4, active:5.4, layers:48, hidden:2304, inter:1152, heads:24, kv:8, hd:128, vocab:201024, attn:"swa", swa:{window:1024, localFrac:0.833}, ctx:1048576, modality:"multi", moe:true, license:"Apache-2.0", est:true, feature:"迴圈式 Transformer:24 層權重、中間 12 層重複 3 次(等效 48 層),每 token 啟用 3.4B(等效約 5.4B,本工具以 5.4B 計);NVFP4 約 20GB,單機 DGX Spark 可跑" },
+ { family:"Inkling", key:"inkling", name:"Inkling (975B-A41B)", repo:"thinkingmachines/Inkling", date:"2026-07", params:975, active:41, layers:66, hidden:6144, inter:24576, heads:64, kv:8, hd:128, vocab:201024, attn:"swa", swa:{window:512, localFrac:0.833}, ctx:1048576, modality:"multi", moe:true, license:"Apache-2.0", feature:"Thinking Machines 首款開放權重:原生多模態 MoE(文/圖/音訊),SWA 5:1、MTP 投機解碼、可調推理強度" },
+ // ---- Nemotron (NVIDIA) ----
+ { family:"Nemotron", key:"nemo3.5-super-vl", name:"Nemotron 3.5 Super VL 120B-A12B", repo:"nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16", also:["nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4"], date:"2026-10", params:120, active:12, layers:79, hidden:4096, inter:2688, heads:32, kv:2, hd:128, vocab:131072, attn:"mamba", hybrid:{attnFrac:0.0886}, ctx:1048576, modality:"multi", moe:true, license:"OpenMDW-1.1", feature:"Nemotron 3 Super 底座加上 C-RADIO 視覺(文/圖/視訊)、1M 上下文與原生 MTP 投機解碼;79 個區塊中僅 7 個注意力層存 KV,官方建議 4×H100 或 2×GB200" },
+ { family:"Nemotron", key:"nemo3-super-120b", name:"Nemotron 3 Super 120B-A12B", repo:"nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16", date:"2026-03", params:120, active:12, layers:88, hidden:4096, inter:2688, heads:32, kv:2, hd:128, vocab:131072, attn:"mamba", hybrid:{attnFrac:0.08}, ctx:1048576, modality:"text", moe:true, license:"Nemotron Open", est:true, feature:"LatentMoE+Mamba-2 混合,NVFP4 訓練,MTP 投機解碼" },
+ { family:"Nemotron", key:"nemo3-nano-30b", name:"Nemotron 3 Nano 30B-A3.5B", repo:"nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16", date:"2025-12", params:30, active:3.5, layers:52, hidden:2688, inter:11136, heads:32, kv:2, hd:128, vocab:131072, attn:"mamba", hybrid:{attnFrac:0.115}, ctx:1048576, modality:"text", moe:true, license:"Nemotron Open", feature:"Mamba-2+MoE 混合,1M 上下文" },
+ { family:"Nemotron", key:"nemo-nano-9b", name:"Nemotron Nano 9B v2", repo:"nvidia/NVIDIA-Nemotron-Nano-9B-v2", date:"2025-08", params:8.9, active:null, layers:56, hidden:4480, inter:15680, heads:40, kv:8, hd:128, vocab:131072, attn:"mamba", hybrid:{attnFrac:0.071}, ctx:131072, modality:"text", moe:false, license:"NVIDIA Open Model", feature:"Mamba-2 混合(56 層僅 4 層注意力),KV 極省" },
+ { family:"Nemotron", key:"nemo-super-49b", name:"Nemotron Super 49B v1.5", repo:"nvidia/Llama-3_3-Nemotron-Super-49B-v1_5", date:"2025-07", params:49, active:null, layers:80, hidden:8192, inter:28672, heads:64, kv:8, hd:128, vocab:128256, attn:"gqa", ctx:131072, modality:"text", moe:false, license:"NVIDIA Open Model", feature:"NAS 蒸餾自 Llama-3.3-70B,單卡 H100 可推理" },
+ // ---- Mistral ----
+ { family:"Mistral", key:"mistral-large-4", name:"Mistral Large 4 (1T-A52B)", repo:"mistralai/Mistral-Large-4-1T-A52B", also:["mistralai/Mistral-Large-4-1T-A52B-NVFP4"], date:"2026-09", params:1000, active:52, layers:72, hidden:6144, inter:24576, heads:64, kv:64, hd:128, vocab:204800, attn:"mla", mla:{latent:512, rope:64}, ctx:1048576, modality:"multi", moe:true, license:"Mistral Ecosystem Open-Weight", est:true, feature:"128 專家取 4+1 shared 的 MoE,MLA+稀疏注意力,DSpark 投機解碼(官方稱吞吐最高 1.9×),原生 FP8、另有 NVFP4 版,1M 上下文;授權限制 MaaS 商用;KV 未計層間共享,偏保守" },
+ { family:"Mistral", key:"mistral-medium-3.5", name:"Mistral Medium 3.5 (128B dense)", repo:"mistralai/Mistral-Medium-3.5-128B", date:"2026-03", params:128, active:null, layers:88, hidden:12288, inter:28672, heads:96, kv:8, hd:128, vocab:131072, attn:"gqa", ctx:262144, modality:"multi", moe:false, license:"Modified MIT", feature:"128B 稠密多模態:推理強度可逐請求設定,官方範例以 8 卡 TP 部署;dense 每個 token 都要讀全部權重,單流速度偏慢" },
+ { family:"Mistral", key:"mistral-small-4", name:"Mistral Small 4 (119B-A6.5B)", repo:"mistralai/Mistral-Small-4-119B-2603", date:"2026-03", params:119, active:6.5, layers:36, hidden:4096, inter:12288, heads:32, kv:1, hd:128, vocab:131072, attn:"mla", mla:{latent:256, rope:64}, ctx:262144, modality:"multi", moe:true, license:"Apache-2.0", feature:"三合一(Instruct+Reasoning+Devstral),MLA+128 專家" },
+ { family:"Mistral", key:"mistral-large-3", name:"Mistral Large 3 (675B-A41B)", repo:"mistralai/Mistral-Large-3-675B-Instruct-2512", date:"2025-12", params:675, active:41, layers:60, hidden:7168, inter:18432, heads:128, kv:128, hd:192, vocab:131072, attn:"mla", mla:{latent:512, rope:64}, ctx:262144, modality:"multi", moe:true, license:"Apache-2.0", est:true, feature:"Mistral 首個開源旗艦 MoE(MLA)+2.5B 視覺編碼器" },
+ { family:"Mistral", key:"ministral-3-14b", name:"Ministral 3 14B", repo:"mistralai/Ministral-3-14B-Instruct-2512", date:"2025-12", params:14, active:null, layers:40, hidden:5120, inter:16384, heads:32, kv:8, hd:128, vocab:131072, attn:"gqa", ctx:262144, modality:"multi", moe:false, license:"Apache-2.0", feature:"稠密小鋼砲+Pixtral 視覺,256K 上下文" },
+ { family:"Mistral", key:"magistral-small", name:"Magistral Small 1.2 (24B)", repo:"mistralai/Magistral-Small-2509", date:"2025-09", params:24, active:null, layers:40, hidden:5120, inter:32768, heads:32, kv:8, hd:128, vocab:131072, attn:"gqa", ctx:131072, modality:"multi", moe:false, license:"Apache-2.0", feature:"開源推理模型+視覺,[THINK] 推理軌跡" },
+];
+
+// ===== GPU 資料庫:僅收錄 Lenovo lp0768 目前在售的資料中心 GPU(2026-07 查核) =====
+// tf16/tf8/tf4 = dense Tensor TFLOPS(null = 無該精度單元);nvlink = 每卡 NVLink/IF GB/s
+// ics = 可選互連;perNodeOpts = 單一伺服器/節點可裝的卡數選項;mig = 最大 MIG 分割
+// servers = Lenovo ThinkSystem 支援清單(每台最大卡數)
+const GPUS = [
+ { key:"b300", defaultN:8,    name:"HGX B300 (Blackwell Ultra) 288GB SXM", vram:288, bw:7700, tf16:2250, tf8:4500, tf4:13500, nvlink:1800, tdp:1100, mig:7, migGB:34,
+   ics:["nvlink"], perNodeOpts:[4,8], servers:[["SR680a V4",8]] },
+ { key:"gb300", defaultN:72,   name:"GB300 NVL72 (每 GPU) 288GB",           vram:288, bw:8000, tf16:2500, tf8:5000, tf4:14000, nvlink:1800, tdp:1400, mig:7, migGB:34,
+   ics:["nvlink"], perNodeOpts:[36,72], nvDomain:72, servers:[["GB300 NVL72 整櫃 (18×1U tray)",72]] },
+ { key:"b200", defaultN:8,    name:"HGX B200 180GB SXM",                   vram:180, bw:7700, tf16:2250, tf8:4500, tf4:9000,  nvlink:900, tdp:1000, mig:7, migGB:23,
+   ics:["nvlink"], perNodeOpts:[4,8], servers:[["SR780a V3",8],["SR680a V3 with B200",8]] },
+ { key:"gb200", defaultN:4,   name:"GB200 NVL4 (每 GPU) 186GB",            vram:186, bw:8000, tf16:2500, tf8:5000, tf4:10000, nvlink:1800, tdp:1200, mig:7,
+   ics:["nvlink"], perNodeOpts:[4], servers:[["SC777 V4 Neptune",4]] },
+ { key:"h200-sxm", defaultN:8,name:"HGX H200 141GB SXM",                   vram:141, bw:4800, tf16:989,  tf8:1979, tf4:null,  nvlink:900,  tdp:700, mig:7,
+   ics:["nvlink"], perNodeOpts:[4,8], servers:[["SR685a V3",8,"HGX 8-GPU"],["SR780a V3",8,"HGX 8-GPU 水冷"],["SR675 V3",4,"HGX 4-GPU 機型(SXM 機板上限 4)"]] },
+ { key:"h100-sxm", defaultN:8,name:"HGX H100 80GB SXM",                    vram:80,  bw:3350, tf16:989,  tf8:1979, tf4:null,  nvlink:900,  tdp:700, mig:7,
+   ics:["nvlink"], perNodeOpts:[4,8], servers:[["SR685a V3",8,"HGX 8-GPU"]] },
+ { key:"h200-nvl", defaultN:1,name:"H200 NVL 141GB PCIe",                  vram:141, bw:4800, tf16:836,  tf8:1671, tf4:null,  nvlink:900,  tdp:600, mig:7,
+   ics:["bridge4","bridge2","pcie"], perNodeOpts:[1,2,4,8], servers:[["SR675 V3",8,"8-DW GPU 機型(4-DW 機型上限 4)"],["SR650a V4",2]] },
+ { key:"h100-nvl", defaultN:1,name:"H100 NVL 94GB PCIe",                   vram:94,  bw:3938, tf16:835,  tf8:1671, tf4:null,  nvlink:null, tdp:400, mig:7,
+   ics:["pcie"], perNodeOpts:[1,2,4], servers:[["SR650a V4",4],["SR650 V4",2]] },
+ { key:"rtxpro6000", defaultN:1,name:"RTX PRO 6000 Blackwell SE 96GB PCIe",vram:96,  bw:1597, tf16:500,  tf8:1000, tf4:2000,  nvlink:null, tdp:600, mig:4,
+   ics:["pcie"], perNodeOpts:[1,2,4,8], servers:[["SR675 V3",8,"8-DW GPU 機型(4-DW 機型上限 4)"],["SR650a V4",2]], est:true },
+ { key:"mi300x", defaultN:8,  name:"AMD Instinct MI300X 192GB OAM",        vram:192, bw:5300, tf16:1307, tf8:2614, tf4:null,  nvlink:896,  tdp:750, mig:0, migNote:"SR-IOV ×8",
+   ics:["if"], perNodeOpts:[8], servers:[["SR685a V3",8,"HGX 8-GPU"]] },
+ { key:"l40s", defaultN:1,    name:"L40S 48GB PCIe",                       vram:48,  bw:864,  tf16:362,  tf8:733,  tf4:null,  nvlink:null, tdp:350, mig:0,
+   ics:["pcie"], perNodeOpts:[1,2,3,4,8], servers:[["SR675 V3",8,"8-DW GPU 機型(4-DW 機型上限 4)"],["SR650a V4",4],["SR860 V4",4],["SR655 V3",3],["SR665 V3",3],["SR650 V3",3],["SE455 V3",2]] },
+ { key:"l4", defaultN:1,      name:"L4 24GB PCIe",                         vram:24,  bw:300,  tf16:121,  tf8:242,  tf4:null,  nvlink:null, tdp:72, mig:0,
+   ics:["pcie"], perNodeOpts:[1,2,4,8], servers:[["SR650 V4",10],["SR675 V3",8],["SR655 V3",8],["SR650a V4",8],["SR860 V4",8],["SR850 V4",4],["SR630 V4",3],["SE455 V3",6]] },
+ // ---- 參考基準(ref:true):非 Lenovo lp0768 在售,僅供與客戶既有設備對照及實測校正 ----
+ { key:"h20", ref:true, defaultN:8, name:"HGX H20 96GB SXM",   vram:96, bw:4000, tf16:148,   tf8:296, tf4:null, nvlink:900,  tdp:400, mig:7,
+   ics:["nvlink"], perNodeOpts:[4,8], servers:[] },
+ { key:"l20", ref:true, defaultN:8, name:"L20 48GB PCIe",      vram:48, bw:864,  tf16:119.5, tf8:239, tf4:null, nvlink:null, tdp:275, mig:0,
+   ics:["pcie"], perNodeOpts:[1,2,4,8], servers:[] },
+];
+
+// 互連選項定義:eff = 張量並行 all-reduce 效率;domain = 該互連可直連的最大卡數
+// H200 NVL NVBridge(Lenovo lp1944 Table 4-2):2-slot 合計 900 GB/s、4-slot 合計 1800 GB/s
+const INTERCONNECTS = {
+  nvlink:  { label:g=>`NVLink ${g.nvlink>=1000?(g.nvlink/1000)+" TB/s":g.nvlink+" GB/s"} full mesh`, eff:0.90, domain:g=>g.nvDomain ?? 8 },
+  bridge4: { label:()=>`NVLink Bridge 4-way(合計 1800 GB/s)`,     eff:0.88, domain:()=>4 },
+  bridge2: { label:()=>`NVLink Bridge 2-way(合計 900 GB/s)`,      eff:0.85, domain:()=>2 },
+  if:      { label:g=>`Infinity Fabric ${g.nvlink} GB/s`,           eff:0.85, domain:()=>8 },
+  pcie:    { label:()=>`PCIe 5.0 x16(~64 GB/s)`,                  eff:0.65, domain:()=>8 },
+};
+// 節點間網路(每卡一張 NIC 的慣例下,單向 GB/s/卡)
+const INTERNODE = [
+  { key:"ib-xdr",  label:"InfiniBand XDR (800 Gb/s)", GBs:100, tpEff:0.25, trainEff:0.93 },
+  { key:"eth800",  label:"Spectrum-X / 800GbE",       GBs:100, tpEff:0.23, trainEff:0.90 },
+  { key:"ib-ndr",  label:"InfiniBand NDR (400 Gb/s)", GBs:50,  tpEff:0.15, trainEff:0.90 },
+  { key:"eth400",  label:"Spectrum-X / 400GbE",       GBs:50,  tpEff:0.14, trainEff:0.87 },
+  { key:"eth200",  label:"200GbE",                    GBs:25,  tpEff:0.08, trainEff:0.75 },
+  { key:"eth100",  label:"100GbE",                    GBs:12.5,tpEff:0.05, trainEff:0.65 },
+];
+
+// ===== E-W(東西向)Scale-out 交換器建議:Lenovo EveryScale lp0900(2026-07) =====
+const EW_SWITCHES = {
+  "ib-xdr":[ {model:"NVIDIA Quantum-X800 Q3400-RA", ports:144, speed:"800G XDR", note:"4U;需 ConnectX-8"},
+             {model:"NVIDIA Quantum-X800 Q3200-RA", ports:36,  speed:"800G XDR", note:"2U;需 ConnectX-8"} ],
+  "ib-ndr":[ {model:"NVIDIA Quantum-2 QM9700", ports:64, speed:"NDR 400G", note:"1U 管理型"},
+             {model:"NVIDIA Quantum-2 QM9790", ports:64, speed:"NDR 400G", note:"1U 非管理型"} ],
+  "eth800":[ {model:"NVIDIA Spectrum SN5610", ports:64, speed:"800GbE", note:"Spectrum-X;可拆分 128×200/400GbE"} ],
+  "eth400":[ {model:"NVIDIA Spectrum SN4700", ports:32, speed:"400GbE", note:"1U spine"},
+             {model:"NVIDIA Spectrum SN5610(拆分)", ports:128, speed:"400GbE", note:"Spectrum-X"} ],
+  "eth200":[ {model:"NVIDIA Spectrum SN4700(拆分)", ports:64, speed:"200GbE", note:""},
+             {model:"NVIDIA Spectrum SN5610(拆分)", ports:128, speed:"200GbE", note:"Spectrum-X"} ],
+  "eth100":[ {model:"NVIDIA Spectrum SN4700(拆分)", ports:128, speed:"100GbE", note:""} ],
+};
+// flat(單台)或 1:1 無阻塞 2 層 fat-tree 的台數估算
+function switchPlan(ports, nics){
+  if (nics <= ports) return { tier:1, count:1 };
+  const half = Math.floor(ports/2);
+  const leaves = Math.ceil(nics/half);
+  const spines = Math.ceil(leaves/2);
+  return { tier:2, count:leaves+spines, leaves, spines };
+}
+
+
+// 權重精度(對應 GPU 規格表的資料型別;bpw 含量化 scale 開銷)
+const WEIGHT_QUANTS = [
+ { key:"fp32", name:"FP32", bpw:32 },
+ { key:"bf16", name:"BF16", bpw:16 },
+ { key:"fp16", name:"FP16", bpw:16 },
+ { key:"fp8",  name:"FP8 (E4M3)", bpw:8 },
+ { key:"fp4",  name:"FP4 (NVFP4/MXFP4)", bpw:4.25 },
+];
+const KV_QUANTS = [
+ { key:"fp16", name:"FP16 / BF16", bytes:2 },
+ { key:"fp8",  name:"FP8", bytes:1 },
+ { key:"fp4",  name:"FP4", bytes:0.53 },
+];
+
+const GB = 1e9;
+const ETA_MEM = 0.6;          // 記憶體頻寬效率(貼近 llama.cpp/vLLM 實測)
+const ETA_COMPUTE = 0.45;     // prefill/訓練 MFU
+const ACT_COEF = 20;
+const PREFILL_CHUNK = 8192;
+const CUDA_CTX_GB = 0.75;
+const OVERHEAD_FRAC = 0.10;
+// ===== 推理引擎(Runtime)感知(對齊 apxml v4.4):各引擎的記憶體開銷結構與有效頻寬效率不同 =====
+// serving 引擎開銷 = 每 GPU(driver context 0.45 + CUDA Graph 捕捉 + kernel workspaces);
+// generic / HF Transformers 沿用舊式 max(0.75GB×GPU, frac×權重)。
+// usable:vLLM/SGLang 預設 gpu_memory_utilization≈0.90(其餘 VRAM 留給系統,paged KV 池只能用到此上限)。
+const RUNTIMES = [
+ { key:"vllm",    name:"vLLM",            etaMem:0.78, usable:0.90, graphGB:1.2, wsGB:0.85, step:1.0 },
+ { key:"sglang",  name:"SGLang",          etaMem:0.78, usable:0.90, graphGB:1.0, wsGB:0.85, step:1.0 },
+ { key:"trtllm",  name:"TensorRT-LLM",    etaMem:0.80, usable:0.92, graphGB:0.9, wsGB:0.80, step:0.7 },
+ { key:"llamacpp",name:"llama.cpp",       etaMem:0.58, usable:1.00, graphGB:0,   wsGB:0.40, step:1.0 },
+ { key:"ollama",  name:"Ollama",          etaMem:0.50, usable:1.00, graphGB:0,   wsGB:0.50, step:1.2 },
+ { key:"hf",      name:"HF Transformers", etaMem:0.35, usable:1.00, graphGB:0,   wsGB:0,    step:3.0, frac:0.15 },
+ { key:"generic", name:"Generic",         etaMem:0.60, usable:1.00, graphGB:0,   wsGB:0,    step:1.0, frac:0.10 },
+];
+const RT_DRIVER_GB = 0.45;      // CUDA driver context(每 GPU)
+function runtimeOf(key){ return RUNTIMES.find(r=>r.key===key) ?? RUNTIMES.find(r=>r.key==="vllm"); }
+function runtimeOverhead(rt, gpus, weights){
+  if (rt.frac != null) return Math.max(CUDA_CTX_GB * GB * gpus, rt.frac * weights);
+  return (RT_DRIVER_GB + rt.graphGB + rt.wsGB) * GB * gpus;
+}
+// 投機解碼:γ=4 份草稿,接受率 α → 每輪驗證期望產出 E 個 token;代價是多讀 γ 次草稿權重
+const SPEC_GAMMA = 4;
+function specFactor(alpha, draftRatio, streams){
+  const E = (1 - Math.pow(alpha, SPEC_GAMMA + 1)) / (1 - alpha);
+  const cost = 1 + SPEC_GAMMA * draftRatio;
+  const full = E / cost;                                     // 單流(記憶體瓶頸)加速
+  const fade = Math.max(0, Math.min(1, (8 - streams) / 7));  // 高併發時效益消失
+  return Math.max(1, 1 + (full - 1) * fade);
+}
+// 互連對張量並行效率的影響(all-reduce 開銷)
+const TP_EFF = { nvlink:0.90, pcie:0.65, cx7:0.50 };
+const PP_EFF = 0.95;          // 流水線跨 stage 傳遞折損
+// 每個 decode step 的固定開銷(kernel 啟動/同步,隨層數增加)
+function stepOverhead(m){ return (0.3 + 0.02 * m.layers) / 1000; }
+
+function bpwOf(k){ return WEIGHT_QUANTS.find(q=>q.key===k).bpw; }
+function kvBytesOf(k){ return KV_QUANTS.find(q=>q.key===k).bytes; }
+
+// 依權重精度選 GPU 的算力(不支援時退回上一階精度)
+function tflopsAt(g, wq){
+  if (wq === "fp4")  return g.tf4 ?? g.tf8 ?? g.tf16;
+  if (wq === "fp8")  return g.tf8 ?? g.tf16;
+  if (wq === "fp32") return g.tf16 / 2;
+  return g.tf16;
+}
+
+// 每條序列的 KV cache bytes(GQA / MLA / SWA / 線性混合 / Mamba 混合)
+function kvBytesPerStream(m, seq, kvBytes){
+  if (m.attn === "csa") return m.csa.elems * kvBytes * seq;      // 壓縮稀疏注意力:每 token 等效元素數
+  if (m.attn === "mla"){
+    const dims = m.mla.latent + m.mla.rope;
+    const mlaLayers = Math.round(m.layers * (m.mla.frac ?? 1));  // 混合架構(如 Kimi K3)只有部分層是 MLA
+    return mlaLayers * dims * kvBytes * seq;  // 單份 latent,無 K/V 兩份
+  }
+  const perHeadKV = m.kvDim ?? (2 * m.hd);
+  const perLayerPerTok = m.kv * perHeadKV * kvBytes;
+  if (m.attn === "swa"){
+    const nLocal = Math.round(m.layers * m.swa.localFrac);
+    const nGlobal = m.layers - nLocal;
+    return perLayerPerTok * (nGlobal * seq + nLocal * Math.min(seq, m.swa.window));
+  }
+  if (m.attn === "linear"){
+    return perLayerPerTok * Math.round(m.layers * m.linear.fullAttnFrac) * seq;
+  }
+  if (m.attn === "mamba"){
+    return perLayerPerTok * Math.round(m.layers * m.hybrid.attnFrac) * seq;
+  }
+  return perLayerPerTok * m.layers * seq;     // 標準 GQA/MHA
+}
+
+function capacityGB(g, n){ return g.vram * n; }
+function statusOf(pct){
+  if (pct <= 50) return "okay";
+  if (pct <= 75) return "moderate";
+  if (pct <= 90) return "high";
+  if (pct <= 100) return "very_high";
+  return "insufficient";
+}
+// ===== 拓撲驗證與自動修復(集群模式) =====
+function validateTopo(topo){
+  const N = topo.nodes * topo.perNode;
+  const group = topo.tp * topo.pp;
+  if (topo.tp < 1 || topo.pp < 1) return { ok:false, N, dp:0 };
+  if (N % group !== 0) return { ok:false, N, dp: N/group };
+  return { ok:true, N, dp: N/group };
+}
+function autofixTopo(topo){
+  const N = topo.nodes * topo.perNode;
+  const divisors = [];
+  for (let d=1; d<=N; d++) if (N % d === 0) divisors.push(d);
+  // TP 優先鎖在節點內(整除 perNode),再找最接近原設定且能整除的 (tp, pp)
+  let best = null;
+  for (const tp of divisors.filter(d=>d<=topo.perNode && topo.perNode % d === 0)){
+    for (const pp of divisors){
+      if (N % (tp*pp) !== 0) continue;
+      const score = Math.abs(tp-topo.tp)*2 + Math.abs(pp-topo.pp);
+      if (!best || score < best.score) best = { tp, pp, score };
+    }
+  }
+  return best ? { tp:best.tp, pp:best.pp } : { tp:1, pp:1 };
+}
+
+// ===== 推論(統一 TP × PP × DP 拓撲模型) =====
+// cfg: {model, gpu, wq, kvq, seq, batch, users,
+//        topo:{nodes, perNode, tp, pp}, ic("nvlink"|"bridge4"|"bridge2"|"if"|"pcie"), internode(key)}
+function computeInference(cfg){
+  const m = MODELS.find(x=>x.key===cfg.model);
+  const g = GPUS.find(x=>x.key===cfg.gpu);
+  const seqIn = Math.min(cfg.seq, m.ctx);                 // 輸入(prompt)tokens → prefill / TTFT
+  const outReq = Math.max(0, cfg.outTokens ?? 0);         // 輸出 tokens → 生成時間
+  const seq = Math.min(seqIn + outReq, m.ctx);            // 合計上下文 → KV 記憶體
+  const out = seq - seqIn;                                // 實際可生成的 token 數(受模型上限截斷)
+  const seqDec = seqIn + out / 2;                         // decode 期間的平均上下文長度
+  const P = m.params * 1e9;
+  const Pact = (m.active ?? m.params) * 1e9;
+  const PactPre = (m.activePrefill ?? m.active ?? m.params) * 1e9;   // 非對稱架構 prefill 啟用參數較少
+  const bpw = bpwOf(cfg.wq);
+  const topo = cfg.topo;
+  const v = validateTopo(topo);
+  if (!v.ok) return { model:m, gpu:g, seq, seqIn, invalid:true, N:v.N, dp:v.dp, fix:autofixTopo(topo) };
+  const { N, dp } = v;
+  const tp = topo.tp, pp = topo.pp;
+  const inode = INTERNODE.find(x=>x.key===cfg.internode) ?? INTERNODE[2];
+  const rt = cfg.rt ?? runtimeOf("generic");
+
+  // 張量並行效率:視互連與是否跨節點/跨橋接域
+  const icDef = INTERCONNECTS[cfg.ic] ?? INTERCONNECTS.pcie;
+  const crossNodeTP = tp > topo.perNode;
+  const beyondDomain = !crossNodeTP && tp > icDef.domain(g);
+  let tpEff = 1, tpWarn = null;
+  if (tp > 1){
+    if (crossNodeTP){ tpEff = inode.tpEff; tpWarn = "crossNode"; }
+    else if (beyondDomain){ tpEff = INTERCONNECTS.pcie.eff; tpWarn = "beyondDomain"; }
+    else tpEff = icDef.eff;
+  }
+
+  const weights = P * bpw / 8;
+  const streams = cfg.batch * cfg.users;
+  const streamsR = Math.max(streams / dp, 1e-9);     // 每個模型副本分到的序列數
+  const kvB = kvBytesOf(cfg.kvq);
+  const kvPerStream = kvBytesPerStream(m, seq, kvB);       // 合計上下文的 KV(記憶體需求)
+  const kvIn = kvBytesPerStream(m, seqIn, kvB);            // 僅輸入部分的 KV(前綴快取載回)
+  const kvDec = kvBytesPerStream(m, seqDec, kvB);          // decode 每步平均讀取的 KV
+  const kvR = kvPerStream * streamsR;
+  // KV-cache 卸載/分層(LMCache / Dynamo):熱 KV 常駐 GPU,其餘下沉 CPU/NVMe
+  let kvGpu = kvR, kvOffB = 0, xferBW = 0, swapS = null;
+  if (cfg.kvOff && cfg.kvOff !== "none"){
+    const hf = (cfg.hotFrac ?? 40) / 100;
+    kvGpu = kvR * hf; kvOffB = kvR - kvGpu;
+    xferBW = cfg.kvOff === "lmcache" ? 50 : 40;   // LMCache: PCIe5→CPU RAM;Dynamo: NIXL/GDS→DRAM/NVMe(有效 GB/s)
+    swapS = kvPerStream / (xferBW * GB);           // 閒置序列喚醒的換入時間
+  }
+  const act = cfg.batch * Math.min(seqIn, PREFILL_CHUNK) * m.hidden * ACT_COEF * 2;
+  const gpusPerReplica = tp * pp;
+  const overhead = runtimeOverhead(rt, gpusPerReplica, weights);
+  // 投機解碼:草稿模型常駐(≈8% 目標參數,至少 0.5B)+ 少量草稿 KV
+  const draftP = cfg.spec ? Math.max(0.5e9, 0.08 * P) : 0;
+  const draftRatio = cfg.spec ? draftP / P : 0;
+  const draftW = draftP * bpw / 8;
+  const draftKv = cfg.spec ? 0.15 * kvGpu : 0;
+
+  const total = weights + draftW + kvGpu + draftKv + act + overhead;    // 每個副本群的記憶體(僅含 GPU 常駐 KV)
+  const capRaw = capacityGB(g, gpusPerReplica) * GB;
+  const cap = capRaw * rt.usable;                    // 引擎可用上限(vLLM gpu_memory_utilization 等)
+  const pct = total / cap * 100;
+  const fits = total <= cap;
+
+  const weightsRead = Pact * bpw / 8;
+  const tf = tflopsAt(g, cfg.wq) * 1e12;
+  const bwStage = g.bw * GB * rt.etaMem * tp * tpEff;  // 一個 pipeline stage(TP 群)的有效頻寬(η 依引擎)
+
+  let tps=null, tpsPerStream=null, ttft=null, ttftBlend=null, specMul=null, e2e=null, genS=null, ppPar=1;
+  if (fits){
+    // 流水線並行(PP):一條序列的每個 token 必須依序走完所有 stage,同一時間只佔用一個 stage,
+    // 所以 PP 不會改善單流延遲;多條序列可分成 ppPar = min(序列數, PP) 組,同時在不同 stage 上運作。
+    // (v4 以前誤把「氣泡係數」再乘一次,單流速度被低估 PP 倍;v5 修正。)
+    ppPar = pp > 1 ? Math.max(1, Math.min(pp, Math.floor(streamsR))) : 1;
+    const passTime = (weightsRead + kvDec * streamsR / ppPar) / bwStage + stepOverhead(m) * rt.step;
+    const memTps = streamsR / passTime * (pp > 1 ? PP_EFF : 1);
+    const computeTps = tf * ETA_COMPUTE * tp * tpEff * ppPar / (2 * Pact);
+    specMul = cfg.spec ? specFactor((cfg.specAcc ?? 70) / 100, draftRatio, streams) : null;
+    const repTps = Math.min(memTps * (specMul ?? 1), computeTps);
+    tps = repTps * dp;
+    tpsPerStream = streams > 0 ? tps / streams : repTps;
+    ttft = 2 * PactPre * seqIn / (tf * ETA_COMPUTE * tp * tpEff * ppPar) + 0.05;
+    // 前綴快取:命中時 TTFT = 載回 KV 的傳輸時間,未命中照常重算 prefill
+    if (cfg.kvOff && cfg.kvOff !== "none"){
+      const hit = (cfg.hitRate ?? 60) / 100;
+      const ttftLoad = kvIn / (xferBW * GB) + 0.05;
+      ttftBlend = hit * Math.min(ttftLoad, ttft) + (1 - hit) * ttft;
+    }
+    // 端到端延遲:E2E = TTFT + 輸出 tokens ÷ 單流速度
+    if (out > 0 && tpsPerStream > 0){
+      genS = out / tpsPerStream;
+      e2e = (ttftBlend ?? ttft) + genS;
+    }
+  }
+
+  return {
+    model:m, gpu:g, seq, seqIn, outTokens:out, ctxOver: seqIn + outReq > m.ctx, invalid:false, N, dp, tp, pp, ppPar,
+    parts:{ weights:(weights+draftW)/GB, kv:(kvGpu+draftKv)/GB, act:act/GB, overhead:overhead/GB },
+    totalGB: total/GB, capGB: cap/GB, pct, status: statusOf(pct), fits,
+    tps, tpsPerStream, ttft, ttftBlend, e2e, genS,
+    kvOffGB: kvOffB/GB, swapS, xferBW,
+    kvPerTokenMB: kvPerStream/seq/1e6, kvDecGB: kvDec/GB,
+    tpEff, tpWarn, gpusPerReplica,
+    rt, specMul, draftWGB: draftW/GB, capRawGB: capRaw/GB,
+    powerKW: N * g.tdp / 1000,
+  };
+}
+
+// ===== 8 卡平台比較:同一模型與工作負載,換成各平台單機 8 卡(TP=8、單副本)的結果 =====
+const CMP_PLATFORMS = ["h200-sxm", "b200", "b300"];
+function comparePlatforms(cfg, keys = CMP_PLATFORMS){
+  return keys.map(k => {
+    const g = GPUS.find(x=>x.key===k);
+    if (!g) return null;
+    const r = computeInference({ ...cfg, gpu:k, ic:g.ics[0], topo:{ nodes:1, perNode:8, tp:8, pp:1 } });
+    return { key:k, gpu:g, r };
+  }).filter(Boolean);
+}
+
+
+// ===== 多模型共用 GPU 池 =====
+// cfg: {gpu, topo:{nodes, perNode}, ic, internode, workloads:[{model, wq, kvq, seq, batch, users}]}
+// 記憶體:Σ 各模型(權重+KV+act) + 一份池層級開銷;必須全部塞進整個池。
+// 速度:每個模型先算「獨占整個池」的 roofline(TP=節點內、PP=跨節點、DP=1),
+//        再按各模型的併發序列數比例分配頻寬 → 併行吞吐 = 獨占 × share。
+function computeMultiModel(cfg){
+  const g = GPUS.find(x=>x.key===cfg.gpu);
+  const topo = cfg.topo;
+  const N = topo.nodes * topo.perNode;
+  const rt = cfg.rt ?? runtimeOf("generic");
+  const capRaw = capacityGB(g, N) * GB;
+  const cap = capRaw * rt.usable;
+
+  const items = cfg.workloads.map(w => {
+    const m = MODELS.find(x=>x.key===w.model);
+    const seq = Math.min(w.seq, m.ctx);
+    const bpw = bpwOf(w.wq);
+    const weights = m.params * 1e9 * bpw / 8;
+    const streams = w.batch * w.users;
+    const kvPerStream = kvBytesPerStream(m, seq, kvBytesOf(w.kvq));
+    const kv = kvPerStream * streams;
+    const act = w.batch * Math.min(seq, PREFILL_CHUNK) * m.hidden * ACT_COEF * 2;
+    // 獨占整池的效能(TP 收在節點內、PP 跨節點)
+    const solo = computeInference({ model:w.model, gpu:cfg.gpu, wq:w.wq, kvq:w.kvq, seq, rt,
+      batch:w.batch, users:w.users, ic:cfg.ic, internode:cfg.internode,
+      topo:{ nodes:topo.nodes, perNode:topo.perNode, tp:topo.perNode, pp:topo.nodes } });
+    return { m, w, seq, streams, weights, kv, act, subtotal:(weights+kv+act),
+             soloTps: solo.tps, soloPer: solo.tpsPerStream, ttft: solo.ttft, soloFits: solo.fits,
+             kvPerTokenMB: kvPerStream/seq/1e6 };
+  });
+
+  const sumW = items.reduce((s,x)=>s+x.weights, 0);
+  const overhead = runtimeOverhead(rt, N, sumW);
+  const total = items.reduce((s,x)=>s+x.subtotal, 0) + overhead;
+  const pct = total / cap * 100;
+  const fits = total <= cap;
+
+  // 頻寬份額:按各模型的併發序列數比例(近似公平時間分片排程)
+  const sumStreams = items.reduce((s,x)=>s+x.streams, 0) || 1;
+  items.forEach(x => {
+    x.share = x.streams / sumStreams;
+    x.concTps = (fits && x.soloTps != null) ? x.soloTps * x.share : null;
+    x.concPer = (x.concTps != null && x.streams > 0) ? x.concTps / x.streams : null;
+  });
+
+  return {
+    gpu:g, N, items, rt, capRawGB:capRaw/GB, overheadGB:overhead/GB, totalGB:total/GB, capGB:cap/GB,
+    pct, status: statusOf(pct), fits,
+    aggConcTps: fits ? items.reduce((s,x)=>s+(x.concTps??0), 0) : null,
+    powerKW: N * g.tdp / 1000,
+  };
+}
+
+// ===== 微調 =====
+function loraParams(m, r){
+  const qd = m.heads*m.hd, kvd = m.kv*m.hd, h = m.hidden, i = m.inter;
+  return (r*(h+qd) + 2*r*(h+kvd) + r*(qd+h) + 2*r*(h+i) + r*(i+h)) * m.layers;
+}
+function computeFinetune(cfg){
+  const m = MODELS.find(x=>x.key===cfg.model);
+  const g = GPUS.find(x=>x.key===cfg.gpu);
+  const n = cfg.nGpu;
+  const seq = Math.min(cfg.seq, m.ctx);
+  const P = m.params*1e9, Pact = (m.active ?? m.params)*1e9;
+
+  let weights, trainable;
+  if (cfg.method === "full"){ weights = 2*P; trainable = P; }
+  else { trainable = loraParams(m, cfg.rank); weights = (cfg.method==="qlora" ? 0.55 : 2)*P + 2*trainable; }
+  const grads = 2*trainable;
+  const optimizer = (cfg.opt==="adamw8" ? 6 : 12) * trainable;
+  const actPerLayer = cfg.batch * seq * m.hidden * (cfg.ckpt ? 2 : 34);
+  const logits = cfg.batch * seq * m.vocab * 4;
+  const act = actPerLayer * m.layers + logits;
+  const overhead = Math.max(CUDA_CTX_GB*GB*n, OVERHEAD_FRAC*weights);
+  const total = weights + grads + optimizer + act + overhead;
+  const cap = capacityGB(g, n) * GB;
+  const pct = total/cap*100;
+
+  const tf = tflopsAt(g, cfg.method==="qlora" ? "fp4" : "bf16") * 1e12;
+  const scale = (n === 1 ? 1 : n * 0.85) * (cfg.commEff ?? 1);  // commEff: 跨節點梯度同步折損
+  const flopsPerTok = 6 * Pact * (cfg.ckpt ? 1.3 : 1);
+  const tps = tf * scale * ETA_COMPUTE / flopsPerTok;
+  const totalTokens = cfg.samples * seq * cfg.epochs;
+  return {
+    model:m, gpu:g, seq,
+    parts:{ weights:weights/GB, grads:grads/GB, optimizer:optimizer/GB, act:act/GB, overhead:overhead/GB },
+    totalGB:total/GB, capGB:cap/GB, pct, status:statusOf(pct), fits: total<=cap,
+    trainableM: trainable/1e6, tps, hours: totalTokens/tps/3600, totalTokens,
+  };
+}
+
+// ===== Hugging Face 線上刷新:把 config.json 解析成本工具的模型格式 =====
+const HF_ORGS = {
+  "GLM":"zai-org", "DeepSeek":"deepseek-ai", "Qwen":"Qwen", "Kimi":"moonshotai",
+  "MiMo":"XiaomiMiMo", "GPT-OSS":"openai", "Gemma":"google",
+  "Inkling":"thinkingmachines", "Nemotron":"nvidia", "Mistral":"mistralai",
+};
+function parseHfConfig(repo, cfgJson, meta, family){
+  const c = cfgJson.text_config ?? cfgJson;   // 多模態外殼
+  const layers = c.num_hidden_layers, hidden = c.hidden_size;
+  if (!layers || !hidden) return null;
+  const heads = c.num_attention_heads, kvh = c.num_key_value_heads ?? heads;
+  const hd = c.head_dim ?? Math.floor(hidden/heads);
+  const totalP = meta?.safetensors?.total ? meta.safetensors.total/1e9 : null;
+  const expertsTot = c.n_routed_experts ?? c.num_local_experts ?? c.num_experts ?? null;
+  const topk = c.num_experts_per_tok ?? null;
+  const entry = {
+    family, key: repo.toLowerCase().replace(/[^a-z0-9]+/g,"-"), name: repo.split("/")[1] + " · 新",
+    repo, date: (meta?.createdAt||"").slice(0,7), fresh:true,
+    params: totalP ? +totalP.toFixed(1) : null,
+    active: (expertsTot && topk && totalP) ? +(totalP*topk/expertsTot).toFixed(1) : null,
+    layers, hidden, inter: c.intermediate_size ?? c.moe_intermediate_size ?? hidden*3,
+    heads, kv: kvh, hd, vocab: c.vocab_size ?? 128000,
+    attn: "gqa", ctx: c.max_position_embeddings ?? 131072,
+    modality: cfgJson.vision_config ? "multi" : "text", moe: !!expertsTot,
+    license: meta?.cardData?.license ?? "-", est:true,
+    feature: "由 Hugging Face config.json 自動解析(active 參數為粗估)",
+  };
+  const lt = Array.isArray(c.layer_types) ? c.layer_types : null;
+  const nLinear = lt ? lt.filter(t=>t==="linear_attention").length : 0;     // Qwen3.5+/Qwen4、GLM-5.3-Flash 等線性混合
+  if (c.kv_lora_rank){
+    entry.attn = "mla"; entry.mla = { latent:c.kv_lora_rank, rope:c.qk_rope_head_dim ?? 64 };
+    if (nLinear) entry.mla.frac = 1 - nLinear/lt.length;                     // 只有非線性層存 KV
+  }
+  else if (nLinear){ entry.attn = "linear"; entry.linear = { fullAttnFrac: 1 - nLinear/lt.length }; }
+  else if (Array.isArray(c.layer_types) && c.layer_types.includes("sliding_attention")){
+    const nLocal = c.layer_types.filter(t=>t==="sliding_attention").length;
+    entry.attn = "swa"; entry.swa = { window:c.sliding_window ?? 4096, localFrac:nLocal/c.layer_types.length };
+  } else if (c.sliding_window && c.max_window_layers != null){
+    const frac = 1 - c.max_window_layers/layers;
+    if (frac > 0) { entry.attn = "swa"; entry.swa = { window:c.sliding_window, localFrac:frac }; }
+  }
+  if (!entry.params) return null;
+  return entry;
+}
+async function refreshFromHF(monthsBack = 12, log = ()=>{}){
+  const cutoff = new Date(); cutoff.setMonth(cutoff.getMonth() - monthsBack);
+  const existing = new Set(MODELS.flatMap(m=>[m.repo, ...(m.also||[])]).map(r=>r.toLowerCase()));
+  const added = [];
+  for (const [family, org] of Object.entries(HF_ORGS)){
+    try {
+      log(`查詢 ${org}…`);
+      const list = await fetch(`https://huggingface.co/api/models?author=${org}&sort=downloads&direction=-1&limit=40&pipeline_tag=text-generation`).then(r=>r.json());
+      const cand = list.filter(x => new Date(x.createdAt) >= cutoff)
+        .filter(x => !existing.has(x.id.toLowerCase()))
+        .filter(x => !/gguf|awq|gptq|fp8|int4|int8|nvfp4|mlx|onnx|base$|-pt$|guard|safeguard|embed|rerank/i.test(x.id))
+        .slice(0, 4);
+      for (const x of cand){
+        try {
+          const [meta, cfg] = await Promise.all([
+            fetch(`https://huggingface.co/api/models/${x.id}`).then(r=>r.json()),
+            fetch(`https://huggingface.co/${x.id}/resolve/main/config.json`).then(r=>r.ok?r.json():null),
+          ]);
+          if (!cfg) continue;
+          const e = parseHfConfig(x.id, cfg, meta, family);
+          if (e){ MODELS.push(e); existing.add(x.id.toLowerCase()); added.push(e); }
+        } catch(err){ /* 單一模型失敗不阻斷 */ }
+      }
+    } catch(err){ log(`${org} 查詢失敗(${err.message})`); }
+  }
+  return added;
+}
+
+// ===== Lenovo lp0768 線上同步:抓取在售 GPU 與伺服器支援矩陣 =====
+// 注意:lenovopress.lenovo.com 未開放 CORS,直接 fetch 會被擋 → 改以 fetchCrossOrigin 走代理備援;
+// 成功時以 DOMParser 解析支援表格,更新各 GPU 的 servers 清單並標記已停售型號。
+const LENOVO_URL = "https://lenovopress.lenovo.com/lp0768-thinksystem-thinkagile-gpu-summary";
+// CORS 代理備援:lenovopress 未開放 CORS,直接 fetch 會被瀏覽器擋下,
+// 因此依序嘗試「直接連線 → r.jina.ai(回傳 Markdown)→ allorigins(回傳 HTML)」。
+// 2026-11 實測:r.jina.ai 最穩定;corsproxy.io 需註冊,codetabs/allorigins 對大頁面常逾時。
+const FETCH_ROUTES = [
+  { name:"直接連線",   kind:"html", timeout: 8000, url:u=>u },
+  { name:"r.jina.ai",  kind:"md",   timeout:60000, url:u=>"https://r.jina.ai/"+u },
+  { name:"allorigins", kind:"html", timeout:30000, url:u=>"https://api.allorigins.win/raw?url="+encodeURIComponent(u) },
+];
+async function fetchCrossOrigin(url, log = ()=>{}){
+  let lastErr = null;
+  for (const route of FETCH_ROUTES){
+    try {
+      log(`連線中(${route.name})…`);
+      const ctl = (typeof AbortSignal!=="undefined" && AbortSignal.timeout) ? AbortSignal.timeout(route.timeout) : undefined;
+      const res = await fetch(route.url(url), { mode:"cors", signal:ctl });
+      if (!res.ok) throw new Error("HTTP "+res.status);
+      const text = await res.text();
+      // 代理有時回傳自己的錯誤頁:檢查內容是否像目標頁面
+      const looksOk = route.kind==="md" ? /\n\|/.test(text) : /<table/i.test(text);
+      if (text.length < 5000 || !looksOk) throw new Error("回應內容不完整");
+      return { text, kind: route.kind };
+    } catch(e){ lastErr = e; }
+  }
+  throw lastErr || new Error("無法連線");
+}
+// 將 r.jina.ai 回傳的 Markdown 支援矩陣轉成 HTML,沿用下方 DOMParser 解析流程。
+// 只收「Current servers」表、跳過「Withdrawn servers」;儲存格如「8 2」為數值+註腳上標,取第一個數字。
+function mdSupportTablesToHtml(md){
+  const esc = x => x.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  const cell = c => c.replace(/\[([^\]]*)\]\([^)]*\)/g,"$1").replace(/\*\*/g,"").trim();
+  const SRV = /\b(SR|SC|SD|SE|ST)\d{3}/;
+  const lines = md.split(/\r?\n/);
+  let out = "", i = 0;
+  while (i < lines.length){
+    if (!lines[i].trim().startsWith("|")){ i++; continue; }
+    const start = i;
+    while (i < lines.length && lines[i].trim().startsWith("|")) i++;
+    let cap = "";
+    for (let j = start-1; j >= Math.max(0, start-3); j--) if (lines[j].trim()){ cap = lines[j]; break; }
+    if (/withdrawn/i.test(cap)) continue;
+    const rows = lines.slice(start, i)
+      .filter(l => !/^[\s|:-]+$/.test(l))
+      .map(l => l.trim().replace(/^\|/,"").replace(/\|$/,"").split("|").map(cell));
+    const hi = rows.findIndex(r => r.filter(c => SRV.test(c)).length >= 4);
+    if (hi < 0) continue;
+    const hdr = rows[hi];
+    let t = "<tr><th>GPU</th>" + hdr.map(h => "<th>"+esc(h.split(" (")[0].trim())+"</th>").join("") + "</tr>";
+    rows.slice(hi+1).forEach(r => {
+      if (r.length < hdr.length + 2) return;
+      t += "<tr><td>"+esc(r[1])+"</td>" + r.slice(2, 2+hdr.length).map(v => "<td>"+esc(v)+"</td>").join("") + "</tr>";
+    });
+    out += "<table>"+t+"</table>\n";
+  }
+  return "<html><body>"+out+"</body></html>";
+}
+const GPU_NAME_PATTERNS = [
+  ["h200-nvl", /H200\s*NVL/i], ["h100-nvl", /H100\s*NVL/i],
+  ["h200-sxm", /H200/i], ["h100-sxm", /H100/i],
+  ["b300", /B300/i], ["gb300", /GB300/i], ["b200", /B200/i], ["gb200", /GB200/i],
+  ["rtxpro6000", /RTX\s*PRO\s*6000/i], ["mi300x", /MI300X/i],
+  ["l40s", /L40S/i], ["l4", /\bL4\b/],
+];
+function matchGpuKey(text){
+  for (const [key, re] of GPU_NAME_PATTERNS) if (re.test(text)) return key;
+  return null;
+}
+async function refreshGpusFromLenovo(log = ()=>{}){
+  log("fetch lp0768…");
+  const { text, kind } = await fetchCrossOrigin(LENOVO_URL, log);
+  const html = kind === "md" ? mdSupportTablesToHtml(text) : text;
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const syncedKeys = new Set();
+  let withdrawnSeen = [];
+  doc.querySelectorAll("table").forEach(table => {
+    const capText = (table.caption?.textContent || "") + " " + (table.previousElementSibling?.textContent || "");
+    if (/withdrawn/i.test(capText)) return;   // 跳過已停售伺服器矩陣
+    const head = table.querySelector("tr");
+    if (!head) return;
+    const headers = [...head.cells].map(c => c.textContent.trim());
+    // 支援矩陣表:表頭含伺服器型號(SR/SC/SD/SE/ST 開頭)
+    const srvCols = headers.map((h,i) => (/\b(SR|SC|SD|SE|ST)[0-9]{3}/.test(h) ? i : -1)).filter(i => i > 0);
+    if (!srvCols.length) return;
+    [...table.rows].slice(1).forEach(row => {
+      const name = (row.cells[0]?.textContent || "").trim();
+      const key = matchGpuKey(name);
+      if (!key) return;
+      const g = GPUS.find(x=>x.key===key);
+      if (!g) return;
+      if (/withdrawn|\bWD\b/i.test(row.textContent)) { withdrawnSeen.push(name); return; }
+      const servers = [];
+      srvCols.forEach(i => {
+        const v = parseInt(((row.cells[i]?.textContent || "").match(/\d+/) || [])[0], 10); // 取第一個數字,避免把註腳上標併入(如 8² → 82)
+        if (v > 0) servers.push([headers[i].replace(/ThinkSystem\s*/i,""), v]);
+      });
+      if (servers.length){
+        // 同一張卡可能有多列(不同散熱/板卡)或跨多張表:合併取最大支援數
+        const base = syncedKeys.has(key) ? new Map(g.servers) : new Map();
+        servers.forEach(([n,v]) => base.set(n, Math.max(base.get(n)||0, v)));
+        g.servers = [...base.entries()].sort((a,b)=>b[1]-a[1]);
+        g.synced = true; syncedKeys.add(key);
+      }
+    });
+  });
+  return { updated: syncedKeys.size, withdrawnSeen };
+}
+
+// ===== Lenovo lp0900 線上同步:驗證 E-W 交換器清單、偵測新型號 =====
+const LENOVO_LP0900 = "https://lenovopress.lenovo.com/lp0900-lenovo-everyscale-lesi";
+async function refreshSwitchesFromLenovo(log = ()=>{}){
+  log("fetch lp0900…");
+  const { text: html } = await fetchCrossOrigin(LENOVO_LP0900, log);  // Markdown 或 HTML 皆可,下方僅做全文比對
+  const idOf = s => (s.model.match(/(QM\d{4}|Q\d{4}-[A-Z]{2}|SN\d{4})/) || [])[1];
+  let verified = 0;
+  const knownIds = new Set();
+  for (const list of Object.values(EW_SWITCHES)) for (const sw of list){
+    const id = idOf(sw); if (!id) continue;
+    knownIds.add(id);
+    if (html.includes(id)){ sw.synced = true; verified++; }
+    else sw.stale = true;                       // 頁面已找不到 → 可能停售
+  }
+  // 頁面上出現、但內建清單沒有的型號(新品)
+  const found = [...new Set(html.match(/\b(QM9\d{3}|QM8\d{3}|Q3\d{3}-[A-Z]{2}|SN\d{4})\b/g) || [])];
+  const added = found.filter(id => !knownIds.has(id));
+  return { verified, added, stale: Object.values(EW_SWITCHES).flat().filter(s=>s.stale).map(s=>s.model) };
+}
+
+
+</script>
+<script>
+// ===== i18n =====
+const I18N = {
+ zh: {
+  sub:"聚焦 Qwen · DeepSeek · GLM · Kimi · MiMo · GPT-OSS · Gemma · Inkling · Nemotron · Mistral 開源權重 — VRAM、速度與端到端延遲(E2E)採 roofline 估算;GPU 以 Lenovo 在售型號為主",
+  outL:"輸出 tokens(生成)", ctxFt:"訓練序列長度(tokens)",
+  ctxHintIO:(cap,tot,over)=>`輸入+輸出合計 ${tot} tokens(此模型上限 ${cap})。KV 記憶體以合計長度計、TTFT 以輸入長度計、生成時間 = 輸出 ÷ 單流速度。滑桿為對數刻度,也可直接輸入數字。` + (over?` <span class="over-flag">⚠ 已超過模型上限,輸出被截短</span>`:""),
+  tE2E:"端到端延遲 E2E", tE2ED:(ttft,out,tps,gen)=>`TTFT ${ttft} + 生成 ${out} tokens ÷ ${tps} tok/s(${gen})`,
+  cmpTitle:"8 卡 SXM 平台比較(同模型、同工作負載)",
+  cmpSub:(i,o,u)=>`輸入 ${i} / 輸出 ${o} tokens · ${u} 條併發序列 — 換平台後 E2E 延遲差多少`,
+  cmpH:["平台","VRAM 需求 / 可用","TTFT","單流速度","E2E(roofline)","E2E(實測校正)","相對 H200 ×8"],
+  cmpCur:"目前配置", cmpNoFit:(need,cap)=>`✕ 放不下(需 ${need} / 可用 ${cap})`, cmpInvalid:"拓撲設定無效",
+  cmpBase:"基準 1.00×", cmpFaster:x=>`快 ${x}×`, cmpSlower:x=>`慢 ${x}×`, cmpSame:"相同",
+  measL:"實測校正:目前配置實際量到的 E2E(秒,選填)",
+  measHintNone:"輸入「目前配置」實際量到的 E2E 秒數,其他平台會按同一比例校正。Roofline 是理論上限,實測通常較慢(某 27B dense + vLLM 案例約為 1.4–2.8 倍時間)。",
+  measHintK:k=>`校正係數 k = 實測 ÷ roofline = ${k};假設各平台的偏差比例相同,已套用到「實測校正」欄。`,
+  measHintNA:"目前配置算不出 E2E(放不下、拓撲無效或輸出 tokens 為 0),無法校正。",
+  measHintStale:"配置已變更,先前輸入的實測值已清除 — 請輸入新配置的實測 E2E。",
+  cmpNote:"各平台以單機 8 卡、TP=8、單副本估算(單流延遲最佳);精度、推理引擎、KV 卸載與投機解碼沿用左側設定。H200 沒有原生 FP4 運算單元,選 FP4 時權重仍可載入但算力退回 FP8。相對值以 E2E 計(輸出 tokens 為 0 時以單流速度計)。換平台不會縮短 agent 流程中工具/程式的執行時間。MoE 模型的 roofline 特別樂觀(實際受專家路由與排程開銷限制),請務必以實測校正。",
+  gpuGrpSell:"Lenovo 在售(lp0768)", gpuGrpRef:"參考基準(非 Lenovo 在售,供既有設備對照)",
+  srvRef:g=>`${g} 為參考基準 GPU,不在 Lenovo lp0768 在售清單內,僅供與客戶既有設備對照及實測校正使用。`,
+  about:(v,d,av,ad)=>`LLM Sizer v${v} · 更新 ${d} · 每週對照 <a href="https://apxml.com/zh/tools/vram-calculator" target="_blank" rel="noopener">apxml VRAM Calculator</a>(已對照 ${av},${ad})與 Hugging Face 新模型。<br>個人維護的估算工具,非 Lenovo 官方 sizing 結果;正式規劃請以 <a href="https://lenovopress.lenovo.com/lp2487-lenovo-llm-sizing-tool" target="_blank" rel="noopener">Lenovo LLM Sizing Tool (LP2487)</a> 與實測為準。原始碼與更新紀錄:<a href="https://github.com/joshua-lai22/llm-sizer" target="_blank" rel="noopener">github.com/joshua-lai22/llm-sizer</a>`,
+  tabInf:"推論 Inference", tabFt:"微調 Fine-tune", model:"模型",
+  refreshBtn:"🔄 更新模型列表", refreshSt:"從 Hugging Face 抓取各家族近 12 個月新發布的版本",
+  refreshing:"連線 Hugging Face API…", refreshQuery:o=>`查詢 ${o}…`,
+  refreshAdded:(n,names)=>`已新增 ${n} 個模型:${names}(參數自動解析僅供參考)`,
+  refreshNone:"沒有找到比內建清單更新的版本 — 清單已是最新。",
+  refreshFail:msg=>`更新失敗:${msg}(離線環境無法使用此功能)`,
+  wq:"權重精度", kvq:"KV Cache 精度", ctx:"輸入 tokens(prompt)",
+  ctxHint:(cap)=>`此模型最大 ${cap} tokens;滑桿為對數刻度,也可直接輸入數字。`,
+  atCap:"(模型上限)",
+  batch:"Batch Size(批次大小)", users:"Concurrent Users(併發)",
+  method:"微調方法", mQlora:"QLoRA(FP4 基底)", mFull:"Full fine-tune(BF16 混合精度)",
+  ckpt:"Gradient checkpointing(省 activation、多 ~30% 時間)", samples:"訓練樣本數",
+  hw:"硬體配置", rig:"單機 Rig", cluster:"集群 Cluster",
+  nGpu:"GPU 數量", ic:"GPU 互連類型", nodes:"物理節點數 (Nodes)", perNode:"單節點 GPU 數",
+  tpDim:"張量並行 (TP) 維度", ppDim:"流水線並行 (PP) 維度", inode:"節點間網路互連 (Inter-Node)",
+  dpLine:(N,tp,pp,dp)=>`總 GPU:${N} = TP ${tp} × PP ${pp} × DP(副本)${dp}`,
+  dpDim:"副本/數據並行 (DP) — 自動推導",
+  dpHint:"DP = 總 GPU ÷ (TP × PP),自動推導不需手設;每個 DP 副本是一份完整模型,吞吐 ×DP。典型配置:TP ≤ 單節點卡數(節點內 NVLink)、PP 或 DP 跨節點。",
+  explainLink:"ⓘ 這些數字怎麼算出來的?(公式說明)", explainTitle:"估算公式說明(帶入目前設定)",
+  customPh:"輸入模型名稱或 HF repo(如 org/model)", customAdd:"＋ 加入模型",
+  customSearching:q=>`在 Hugging Face 搜尋「${q}」…`,
+  customOk:n=>`已加入:${n}(config.json 自動解析,參數僅供參考)`,
+  customFail:msg=>`加入失敗:${msg}。請確認名稱或改輸入完整 repo(org/model);離線環境無法使用。`,
+  runtimeL:"推理引擎 (Serving Runtime)",
+  rtAuto:"自動", rtGeneric:"通用(舊版混合估算)", rtAutoPick:"自動 → vLLM(資料中心 GPU 慣用)",
+  runtimeHint:"引擎決定框架開銷結構(CUDA driver context、CUDA Graph 捕捉、workspaces)、可用 VRAM 上限(vLLM/SGLang 預設 gpu_memory_utilization≈0.9)與有效頻寬效率 η。",
+  usableTag:p=>`(引擎可用 ${p}%)`,
+  kvPoolNote:(spare,n,seq)=>`Paged KV pool 餘裕:可用容量內還剩 ${spare},約可再容納 ${n} 條 ${seq} tokens 的併發序列。`,
+  specL:"投機解碼 Speculative Decoding(草稿模型 ≈ 8% 參數)",
+  specAccL:"草稿接受率 α",
+  specHint:"小草稿模型連猜 4 個 token、目標模型一次驗證:單流 decode 可達 1.5–2.2×;效益隨併發升高遞減(驗證吃掉算力餘裕),高併發 serving 通常不開。VRAM 已含草稿模型權重與其 KV。",
+  specNote:(mul,st)=>`投機解碼:有效加速 ×${mul}(γ=4 草稿/輪、併發 ${st} 條序列${st>=8?" — 高併發下效益已趨近 0":""})。`,
+  energyTitle:"能耗與電費(24×7 服務估算)",
+  elecL:"電價 (NT$/kWh)", pueL:"PUE(含冷卻)", co2L:"碳係數 (kg/kWh)",
+  eLoad:"GPU 負載功耗", eLoadD:u=>`≈ TDP × ${u}%(依引擎頻寬利用率)`,
+  eWall:"含冷卻總功耗", eWallD:p=>`IT 負載 × PUE ${p}`,
+  eMo:"每月電費", eNT:"NT$", eMoD:k=>`${k} kWh/月`,
+  eYr:"每年電費", eCo2:"年碳排", eCo2D:"預設 0.474 = 台電公告電力排碳係數",
+  energyNote:"以 24×7 持續服務估算:功耗 = TDP ×(0.35 + 0.55×η),乘 PUE 得牆上功耗。電價預設 NT$4.0/kWh(高壓以上產業用電約值),請依客戶實際電價與契約容量調整;尖離峰與需量電費未計。",
+  kvOffL:"KV-Cache 卸載/分層 (Offload / Tiering)",
+  kvOffNone:"無 — 全部 KV 常駐 GPU HBM", kvOffLm:"LMCache — 卸載至 CPU RAM + 前綴快取重用",
+  kvOffDy:"NVIDIA Dynamo — GPU→CPU→NVMe 分層 + KV 感知路由",
+  hotL:"GPU 常駐比例(熱 KV)", hitL:"前綴快取命中率",
+  kvOffHint:"活躍解碼中的序列 KV 必須留在 GPU;閒置 session 與可重用前綴下沉到 CPU/NVMe。命中前綴快取時,TTFT 從「重算 prefill」變成「載回 KV」。",
+  kvOffLegend:"KV 卸載(CPU/NVMe,不佔 VRAM)",
+  kvOffNote:(off,hot,swap,bw,tech)=>`${tech} KV 分層:GPU 常駐 ${hot}% 熱 KV,${off} 卸載至下層(載回頻寬 ~${bw} GB/s);閒置序列喚醒的換入延遲 ≈ ${swap}/序列。`,
+  ttftBlendD:(hit)=>`混合:${hit}% 命中載回 KV + ${100-hit}% 重算 prefill`,
+  tabMulti:"多模型", wlTitle:"工作負載(共用同一個 GPU 池)",
+  wlHint:"每個模型有獨立的精度、Context、Batch 與併發情境;記憶體 = 所有模型加總 + 一份框架開銷,必須全部塞進 GPU 池。",
+  wlName:n=>`模型 ${n}`, wlAdd:"＋ 新增模型", wlModel:"模型", wlWq:"權重精度", wlKvq:"KV 精度",
+  wlSeq:"Context", wlBatch:"Batch", wlUsers:"併發",
+  mmH:["工作負載","VRAM 小計","獨占吞吐","併行吞吐(份額)","TTFT"],
+  mmOverhead:"框架開銷(全池一份)", mmShare:s=>`${s}%`,
+  mmAggTps:"併行總吞吐", mmModels:"模型數", mmAggD:"所有模型同時服務,按併發量分配頻寬",
+  mmNoFit:"放不下:多模型合計超過 GPU 池容量 — 可降低部分模型精度、縮短 context、移除模型,或增加節點/GPU。",
+  mmConcNote:"併行吞吐以「頻寬按各模型併發序列數比例時間分片」估算;實際 vLLM/Triton 多模型 serving、MPS/MIG 分割的排程行為會有差異。小模型高併發情境亦可考慮 MIG 分割(見 GPU 資訊列)。",
+  topoTitle:"硬體拓撲", topoRig:"單機 Rig", topoNode:n=>`節點 ${n}`, topoChassis:n=>`機箱 #${n}`,
+  topoSum1:n=>`總計:${n} GPU`, topoSum2:(tp,pp,dp)=>dp>1?`3D 網格:${tp}TP × ${pp}PP × ${dp}DP`:(pp>1&&tp>1?`${tp}TP × ${pp}PP`:pp>1?`流水線並行(${pp}x)`:tp>1?`張量並行(${tp}x)`:"單卡"),
+  viewCompact:"精簡視圖", viewFull:"完整拓撲",
+  topoMore:(n,gpu,net)=>`+ ${n} 個相同節點<br>(${n*gpu} 個額外 GPU)<br>經 ${net} 連接`,
+  topoMoreG:n=>`+ ${n} 張同節點 GPU`,
+  busTitle:"互連與通訊總線", busIntra:"節點內互連", busInter:"節點間網路",
+  busBest:"最佳", busStd:"標準", busBad:"瓶頸",
+  busIntraD:{nvlink:"NVLink full mesh,張量並行的理想互連。", bridge:"NVBridge 域內高速直連;超出域的卡走 PCIe。", pcie:"PCIe 連接,張量並行會引入顯著通信延遲;推薦用於流水線並行或數據並行。", if:"Infinity Fabric OAM 全互連。"},
+  busInterD:{best:"高速 scale-out 網路,適配流水線/數據並行擴展。", bad:"TP 跨節點:all-reduce 被節點間網路卡死,請將 TP 收在節點內。", std:"足夠應付 PP/DP 的跨節點流量。"},
+  ppFlow:"流水線並行 (PP) 階段順序流:", dpNote:n=>`× ${n} 個 DP 副本(每個副本一份完整模型,分流併發)`,
+  topoInvalid:"拓撲設定無效,請先修復。",
+  swTitle:"建議 E-W Scale-out 交換器", swSub:(n,nic)=>`東西向 GPU fabric(不含南北向管理/儲存網路);${n} 節點 × 每 GPU 一埠 = ${nic} 個 NIC 埠(資料:Lenovo EveryScale lp0900)`,
+  swH:["交換器型號","速率","埠數","建議台數"],
+  swFlat:"1 台(flat,單層即可)", swTier:(l,s)=>`${l+s} 台(leaf ${l} + spine ${s},1:1 無阻塞)`,
+  swNote:"以每 GPU 一張 NIC、1:1 無阻塞估算;rail-optimized 或 2:1 收斂設計台數會不同。完整清單見 <a href='https://lenovopress.lenovo.com/lp0900-lenovo-everyscale-lesi' target='_blank' rel='noopener'>Lenovo EveryScale lp0900</a>。XDR 交換器需搭配 ConnectX-8。",
+  cardRefresh:"🔄 更新",
+  srvRefreshOk:n=>`已從 lp0768 同步 ${n} 張卡的伺服器支援矩陣。`,
+  swRefreshOk:(v,added,stale)=>`已對照 lp0900:${v} 個型號仍在售` + (stale.length?`;可能已下架:${stale.join(", ")}`:"") + (added.length?`;頁面另有未收錄新型號:${added.join(", ")}(規格請見 lp0900)`:""),
+  swRefreshCors:`無法連線 Lenovo Press(直接連線與 CORS 代理皆失敗)— 維持 2026-07 內建快照。請開啟 <a href="https://lenovopress.lenovo.com/lp0900-lenovo-everyscale-lesi" target="_blank" rel="noopener">lp0900</a> 對照最新清單,或稍後再試。`,
+  topoErr:(g,N)=>`配置不匹配:TP × PP(${g})必須能夠整除總 GPU 數(${N})。當前 DP 不匹配。`,
+  fixBtn:"自動修復", fixed:(tp,pp)=>`已修復:TP ${tp} × PP ${pp}`,
+  strat:"推理並行策略", strat2:"(多卡時如何分布模型)",
+  sTp:"張量並行 Tensor Parallel — 拆分每層計算", sPp:"流水線並行 Pipeline Parallel — 按層分配",
+  sRep:"副本並行 Replica / Data Parallel — 每卡完整模型",
+  bSingle:"單卡 — 不適用", bNvl:"NVLink 高速互連", bPcieWarn:"PCIe Bottleneck Warning",
+  bPp:"PCIe/Ethernet Friendly", bMax:"Max Throughput", bBridge:"NVLink Bridge 域內",
+  bCross:"⚠ TP 跨節點 — 嚴重瓶頸", bBeyond:"⚠ TP 超出 NVBridge 域 — 退回 PCIe",
+  hTp:"在所有卡間同步拆分每層的計算,頻寬近似疊加;每 token 需 all-reduce,互連速度影響大。",
+  hPp:"按層順序分配到不同卡,互連流量小;單流速度受限於單卡頻寬,批次多時吞吐可疊加。",
+  hRep:"每張卡獨立載入完整模型,併發吞吐最大,但模型必須塞進單卡顯存。",
+  hCross:"建議 TP ≤ 單節點 GPU 數,跨節點 all-reduce 會被節點間網路頻寬卡死。",
+  st:{okay:"✓ 綽綽有餘", moderate:"✓ 可行", high:"! 偏緊", very_high:"▲ 非常緊", insufficient:"✕ 放不下"},
+  parts:{weights:"模型權重", kv:"KV Cache", act:"Activations", overhead:"框架開銷", grads:"梯度", optimizer:"Optimizer 狀態"},
+  total:"合計", avail:c=>`可用 ${c}`, over:o=>`▲ 超出 ${o}`,
+  perGpu:"(每卡)", perRep:(g)=>`(每副本 ${g} 卡)`, agg:n=>`(${n} 卡合計)`,
+  aggCluster:(nodes,per)=>`(${nodes} 節點 × ${per} 卡)`,
+  perRepNote:(g,tot,cap,dp)=>`約束:每個 DP 副本 ${tot} 需 ≤ ${cap}(${g} 卡)· 共 ${dp} 個副本`,
+  ftClusterNote:(nodes,per,eff)=>`集群微調:${nodes} 節點 × ${per} 卡,以 FSDP/ZeRO-3 全分片估算(權重/梯度/optimizer 攤到所有卡);跨節點梯度同步效率 ×${eff}。`,
+  ftShardHint:"微調採 FSDP/ZeRO-3 全分片估算,記憶體攤到所有節點的所有卡,無需設定 TP/PP/DP;節點間網路影響梯度同步速度。",
+  swFtNote:g=>`<b>微調對 E-W 網路最敏感</b>:每個 optimizer step 的梯度 all-reduce ≈ ${g}(2 × 可訓練參數 × BF16),頻寬直接進入每 step 時間。效率差異(已反映在訓練吞吐):InfiniBand XDR ×0.93(RDMA + SHARP 網內聚合)> Spectrum-X 800GbE / IB NDR ×0.90 > Spectrum-X 400GbE ×0.87 > 200GbE ×0.75 > 100GbE ×0.65 — 切換上方「節點間網路互連」即可比較 tokens/s 與訓練時間的變化。`,
+  repCap:(c,n,cn)=>`每卡可用 ${c} · ${n} 卡合計 ${cn}(副本並行不共享模型記憶體)`,
+  dpCap:(dp)=>` · 共 ${dp} 個模型副本(DP)`,
+  tPer:"單流生成速度", tPerD:"記憶體頻寬 roofline",
+  tTot:"總吞吐量", tTotD:s=>`${s} 條序列合計`, tTotD1:"單一序列",
+  tTtft:"首 token 延遲 TTFT", tTtftD:s=>`整段 ${s} tokens prefill`,
+  tKv:"KV / 1K tokens", tPow:"GPU 總功耗 (TDP)", tPowD:n=>`${n} × GPU TDP`,
+  kvD:{gqa:h=>`GQA ${h} KV heads`, mla:"MLA 壓縮 latent", swa:"滑動視窗混合層", linear:"僅全注意力層存 KV", mamba:"僅注意力層存 KV", csa:"CSA/HCA 壓縮稀疏注意力"},
+  qh:{fp32:"每參數 4 bytes,通常只用於研究", bf16:"每參數 2 bytes,訓練/推論的基準精度", fp16:"每參數 2 bytes",
+      fp8:"每參數 1 byte,Hopper/Ada 之後硬體原生支援", fp4:"每參數 ~0.53 bytes(含 scale),Blackwell 原生支援(NVFP4)"},
+  qhNative:(gpu,q)=>`⚠ ${gpu} 沒有原生 ${q} Tensor Core:權重仍可用 ${q} 儲存(軟體解量化),但算力退回較高精度。`,
+  notNative:"(非原生)",
+  mig:(m,gb)=>m>0?`MIG 最多 ${m} 分割${gb?`(@${gb}GB)`:""}`:"不支援 MIG",
+  gpuRefreshBtn:"🔄 更新 GPU 清單", gpuRefreshSt:"同步 Lenovo lp0768 在售型號與伺服器支援(內建快照:2026-07)",
+  gpuRefreshing:"連線 Lenovo Press…",
+  gpuRefreshOk:(n,wd)=>`已同步 ${n} 張卡的伺服器支援矩陣${wd?`;偵測到已停售:${wd}`:""}`,
+  gpuRefreshNone:"已連線,但頁面表格格式無法解析 — 維持內建快照,請以 lp0768 原頁為準。",
+  gpuRefreshCors:`無法連線 Lenovo Press(直接連線與 CORS 代理皆失敗,可能是網路或代理暫時無法使用)— 維持 2026-07 內建快照。最新在售狀態請開啟 <a href="https://lenovopress.lenovo.com/lp0768-thinksystem-thinkagile-gpu-summary" target="_blank" rel="noopener">lp0768</a> 對照,或稍後再試。`,
+  noFit:"放不下:可改用更低精度(FP8/FP4)、縮短 context、提高 TP×PP、或增加節點/GPU。",
+  repNoFit:(t,c)=>`<b>副本並行要求每張卡獨立放下完整模型</b>(${t} &gt; 單卡 ${c}),容量不會隨卡數加乘。`,
+  repAlt:(n,cn,at)=>`改用張量或流水線並行即可合併 ${n} 卡共 ${cn}(預估 ${at},放得下)→ <a href="#" id="swapStrat">一鍵改用流水線並行</a>`,
+  repAltNo:(n,cn)=>`即使合併 ${n} 卡(${cn})也不足,請降低精度或增加卡數。`,
+  invalidMsg:"拓撲設定無效 — 請先修復 TP × PP 與總 GPU 數的關係。",
+  ftTrain:"可訓練參數", ftFull:"全參數", ftLora:r=>`LoRA rank ${r}`,
+  ftTps:"訓練吞吐", ftTok:"總訓練 tokens", ftTokD:(s,e)=>`${s} 樣本 × ${e} epochs`,
+  ftTime:"預估訓練時間", ftDay:"天", ftHr:"小時", ftNoFit:"⚠ 目前組態放不下,時間僅供參考",
+  ftNote:"微調 activation 以 fp32 logits + 每層駐留估算;Liger-kernel/chunked CE 可再省下大部分 logits 記憶體。",
+  srvTitle:"Lenovo ThinkSystem 伺服器支援", srvSub:g=>`${g} 可安裝於以下在售機型(資料:Lenovo Press lp0768,2026-07)`,
+  srvH:["伺服器","每台最大卡數","滿足本配置"], srvReq:n=>`本配置需每節點 ${n} 張`,
+  srvNote:"完整支援矩陣與最新狀態請以 <a href='https://lenovopress.lenovo.com/lp0768-thinksystem-thinkagile-gpu-summary' target='_blank' rel='noopener'>Lenovo Press lp0768</a> 為準。",
+  tags:{moe:"MoE 混合專家", dense:"Dense 稠密", multi:"多模態 Multimodal", text:"純文字",
+        gqa:"GQA 注意力", mla:"MLA 壓縮 KV", swa:"滑動視窗混合", linear:"線性混合注意力", mamba:"Mamba 混合", csa:"壓縮稀疏注意力 CSA"},
+  hfLink:r=>`在 Hugging Face 查看 ${r} ↗`, estWarn:"⚠ 部分架構/規格參數為估計值,結果僅供參考",
+  autoFeat:"由 Hugging Face config.json 自動解析(active 參數為粗估)",
+ },
+ en: {
+  sub:"Qwen · DeepSeek · GLM · Kimi · MiMo · GPT-OSS · Gemma · Inkling · Nemotron · Mistral open weights — roofline estimates of VRAM, speed and end-to-end (E2E) latency; GPUs are mainly Lenovo-sellable models",
+  outL:"Output tokens (generated)", ctxFt:"Training sequence length (tokens)",
+  ctxHintIO:(cap,tot,over)=>`Input + output = ${tot} tokens (model limit ${cap}). KV memory uses the total, TTFT uses the input, generation time = output ÷ per-stream speed. The slider is log-scale; you can also type an exact number.` + (over?` <span class="over-flag">⚠ over the model limit — output truncated</span>`:""),
+  tE2E:"End-to-end latency", tE2ED:(ttft,out,tps,gen)=>`TTFT ${ttft} + ${out} tokens ÷ ${tps} tok/s (${gen})`,
+  cmpTitle:"8-GPU SXM platform comparison (same model & workload)",
+  cmpSub:(i,o,u)=>`${i} input / ${o} output tokens · ${u} concurrent stream${u>1?"s":""} — how much E2E latency changes by platform`,
+  cmpH:["Platform","VRAM needed / usable","TTFT","Per-stream","E2E (roofline)","E2E (calibrated)","vs H200 ×8"],
+  cmpCur:"Current config", cmpNoFit:(need,cap)=>`✕ Doesn't fit (${need} needed / ${cap} usable)`, cmpInvalid:"Invalid topology",
+  cmpBase:"baseline 1.00×", cmpFaster:x=>`${x}× faster`, cmpSlower:x=>`${x}× slower`, cmpSame:"same",
+  measL:"Calibration: measured E2E of the current config (seconds, optional)",
+  measHintNone:"Enter the E2E you actually measured on the current config; the other platforms are scaled by the same ratio. Roofline is a theoretical upper bound — measurements are usually slower (≈1.4–2.8× the time in one 27B dense + vLLM case).",
+  measHintK:k=>`Calibration factor k = measured ÷ roofline = ${k}; applied to the "calibrated" column assuming the same relative error on every platform.`,
+  measHintNA:"No E2E for the current config (doesn't fit, invalid topology, or 0 output tokens) — cannot calibrate.",
+  measHintStale:"The configuration changed, so the earlier measurement was cleared — enter the measured E2E for the new configuration.",
+  cmpNote:"Each platform is one 8-GPU node at TP=8, single replica (best single-stream latency); precision, runtime, KV offload and speculative decoding follow the settings on the left. H200 has no native FP4 units: FP4 weights still load but compute falls back to FP8. Ratios use E2E (per-stream speed when output tokens = 0). A faster platform does not shorten tool / code execution time inside an agent loop. Roofline numbers are especially optimistic for MoE models (expert routing and scheduling overhead dominate in practice) — calibrate with a measurement.",
+  gpuGrpSell:"Lenovo-sellable (lp0768)", gpuGrpRef:"Reference baselines (not sold by Lenovo — for comparing existing rigs)",
+  srvRef:g=>`${g} is a reference-baseline GPU that is not in Lenovo's lp0768 list; it is here only for comparison with existing rigs and for calibration.`,
+  about:(v,d,av,ad)=>`LLM Sizer v${v} · updated ${d} · checked weekly against the <a href="https://apxml.com/zh/tools/vram-calculator" target="_blank" rel="noopener">apxml VRAM Calculator</a> (last compared: ${av}, ${ad}) and new Hugging Face releases.<br>A personally maintained estimator, not an official Lenovo sizing result — use the <a href="https://lenovopress.lenovo.com/lp2487-lenovo-llm-sizing-tool" target="_blank" rel="noopener">Lenovo LLM Sizing Tool (LP2487)</a> and real measurements for formal planning. Source & changelog: <a href="https://github.com/joshua-lai22/llm-sizer" target="_blank" rel="noopener">github.com/joshua-lai22/llm-sizer</a>`,
+  tabInf:"Inference", tabFt:"Fine-tune", model:"Model",
+  refreshBtn:"🔄 Refresh model list", refreshSt:"Fetch each family's releases from the last 12 months on Hugging Face",
+  refreshing:"Contacting Hugging Face API…", refreshQuery:o=>`Querying ${o}…`,
+  refreshAdded:(n,names)=>`Added ${n} models: ${names} (auto-parsed specs are approximate)`,
+  refreshNone:"Nothing newer than the built-in list was found — you're up to date.",
+  refreshFail:msg=>`Refresh failed: ${msg} (unavailable offline)`,
+  wq:"Weight precision", kvq:"KV cache precision", ctx:"Input tokens (prompt)",
+  ctxHint:(cap)=>`Up to ${cap} tokens for this model; the slider is log-scale, or type an exact number.`,
+  atCap:" (model limit)",
+  batch:"Batch size", users:"Concurrent users",
+  method:"Fine-tuning method", mQlora:"QLoRA (FP4 base)", mFull:"Full fine-tune (BF16 mixed precision)",
+  ckpt:"Gradient checkpointing (saves activations, ~30% slower)", samples:"Training samples",
+  hw:"Hardware", rig:"Single node (Rig)", cluster:"Cluster",
+  nGpu:"GPU count", ic:"GPU interconnect", nodes:"Physical nodes", perNode:"GPUs per node",
+  tpDim:"Tensor Parallel (TP) size", ppDim:"Pipeline Parallel (PP) size", inode:"Inter-node network",
+  dpLine:(N,tp,pp,dp)=>`Total GPUs: ${N} = TP ${tp} × PP ${pp} × DP (replicas) ${dp}`,
+  dpDim:"Replica / Data Parallel (DP) — auto-derived",
+  dpHint:"DP = total GPUs ÷ (TP × PP), derived automatically; each DP replica is a full model copy, throughput ×DP. Typical layout: TP ≤ GPUs per node (NVLink inside the node), PP or DP across nodes.",
+  explainLink:"ⓘ How are these numbers calculated? (formulas)", explainTitle:"Estimation formulas (with your current settings)",
+  customPh:"Model name or HF repo (e.g. org/model)", customAdd:"＋ Add model",
+  customSearching:q=>`Searching Hugging Face for "${q}"…`,
+  customOk:n=>`Added: ${n} (auto-parsed from config.json; specs approximate)`,
+  customFail:msg=>`Failed: ${msg}. Check the name or enter a full repo (org/model); unavailable offline.`,
+  runtimeL:"Serving runtime",
+  rtAuto:"Auto", rtGeneric:"Generic (legacy blended)", rtAutoPick:"Auto → vLLM (datacenter default)",
+  runtimeHint:"The runtime sets the framework-overhead structure (CUDA driver context, CUDA-graph capture, workspaces), the usable-VRAM cap (vLLM/SGLang default gpu_memory_utilization≈0.9) and the effective bandwidth efficiency η.",
+  usableTag:p=>` (engine-usable ${p}%)`,
+  kvPoolNote:(spare,n,seq)=>`Paged-KV pool headroom: ${spare} left within the usable cap ≈ room for ${n} more concurrent ${seq}-token streams.`,
+  specL:"Speculative decoding (draft model ≈ 8% of params)",
+  specAccL:"Draft acceptance rate α",
+  specHint:"A small draft model guesses 4 tokens, the target verifies them in one pass: up to 1.5–2.2× single-stream decode. The benefit fades as concurrency rises (verification eats the compute headroom); usually off for high-concurrency serving. VRAM includes the draft weights and its KV.",
+  specNote:(mul,st)=>`Speculative decoding: effective ×${mul} (γ=4 drafts/round, ${st} concurrent stream${st>1?"s":""}${st>=8?" — benefit ≈ 0 at this concurrency":""}).`,
+  energyTitle:"Power & electricity cost (24×7 serving)",
+  elecL:"Electricity (NT$/kWh)", pueL:"PUE (incl. cooling)", co2L:"Carbon (kg/kWh)",
+  eLoad:"GPU load power", eLoadD:u=>`≈ TDP × ${u}% (by engine bandwidth utilization)`,
+  eWall:"Wall power incl. cooling", eWallD:p=>`IT load × PUE ${p}`,
+  eMo:"Monthly electricity", eNT:"NT$", eMoD:k=>`${k} kWh/month`,
+  eYr:"Yearly electricity", eCo2:"Annual CO₂", eCo2D:"default 0.474 = Taipower grid emission factor",
+  energyNote:"Assumes 24×7 serving: power = TDP × (0.35 + 0.55×η), times PUE for wall power. Default NT$4.0/kWh (approx. Taiwan industrial HV tariff) — adjust to the customer's actual tariff; peak/off-peak and demand charges not included.",
+  kvOffL:"KV-cache offload / tiering",
+  kvOffNone:"None — all KV resident in GPU HBM", kvOffLm:"LMCache — offload to CPU RAM + prefix-cache reuse",
+  kvOffDy:"NVIDIA Dynamo — GPU→CPU→NVMe tiering + KV-aware routing",
+  hotL:"GPU-resident share (hot KV)", hitL:"Prefix-cache hit rate",
+  kvOffHint:"KV for actively-decoding streams must stay on GPU; idle sessions and reusable prefixes sink to CPU/NVMe. On a prefix-cache hit, TTFT becomes \"load KV back\" instead of \"recompute prefill\".",
+  kvOffLegend:"KV offloaded (CPU/NVMe, not in VRAM)",
+  kvOffNote:(off,hot,swap,bw,tech)=>`${tech} KV tiering: ${hot}% hot KV resident on GPU, ${off} offloaded (reload bandwidth ~${bw} GB/s); swap-in latency on idle-stream wake-up ≈ ${swap}/stream.`,
+  ttftBlendD:(hit)=>`Blended: ${hit}% hits load KV + ${100-hit}% recompute prefill`,
+  tabMulti:"Multi-model", wlTitle:"Workloads (sharing one GPU pool)",
+  wlHint:"Each model gets its own precision, context, batch and concurrency scenario; memory = sum of all models + one framework overhead, and everything must fit in the pool.",
+  wlName:n=>`Model ${n}`, wlAdd:"＋ Add model", wlModel:"Model", wlWq:"Weights", wlKvq:"KV",
+  wlSeq:"Context", wlBatch:"Batch", wlUsers:"Users",
+  mmH:["Workload","VRAM subtotal","Solo throughput","Concurrent (share)","TTFT"],
+  mmOverhead:"Framework overhead (one per pool)", mmShare:s=>`${s}%`,
+  mmAggTps:"Aggregate throughput", mmModels:"Models", mmAggD:"all models served concurrently, bandwidth shared by concurrency",
+  mmNoFit:"Doesn't fit: the combined workloads exceed the GPU pool — lower some precisions, shorten contexts, remove a model, or add nodes/GPUs.",
+  mmConcNote:"Concurrent throughput assumes bandwidth time-slicing proportional to each model's concurrent streams; real vLLM/Triton multi-model serving or MPS/MIG partitioning schedules differently. For small high-concurrency models consider MIG partitioning (see the GPU info line).",
+  topoTitle:"Hardware topology", topoRig:"Single node (Rig)", topoNode:n=>`Node ${n}`, topoChassis:n=>`Chassis #${n}`,
+  topoSum1:n=>`Total: ${n} GPUs`, topoSum2:(tp,pp,dp)=>dp>1?`3D mesh: ${tp}TP × ${pp}PP × ${dp}DP`:(pp>1&&tp>1?`${tp}TP × ${pp}PP`:pp>1?`Pipeline parallel (${pp}x)`:tp>1?`Tensor parallel (${tp}x)`:"Single GPU"),
+  viewCompact:"Compact", viewFull:"Full topology",
+  topoMore:(n,gpu,net)=>`+ ${n} identical nodes<br>(${n*gpu} more GPUs)<br>connected via ${net}`,
+  topoMoreG:n=>`+ ${n} more GPUs in this node`,
+  busTitle:"Interconnect & communication buses", busIntra:"Intra-node interconnect", busInter:"Inter-node network",
+  busBest:"Optimal", busStd:"Standard", busBad:"Bottleneck",
+  busIntraD:{nvlink:"NVLink full mesh — ideal for tensor parallelism.", bridge:"High-speed within the NVBridge domain; GPUs beyond it fall back to PCIe.", pcie:"PCIe link — tensor parallelism incurs significant communication latency; recommended for pipeline or data parallelism.", if:"Infinity Fabric OAM all-to-all."},
+  busInterD:{best:"High-speed scale-out fabric, well matched to pipeline/data-parallel scaling.", bad:"TP crosses nodes: all-reduce is throttled by the inter-node network — keep TP inside a node.", std:"Sufficient for PP/DP cross-node traffic."},
+  ppFlow:"Pipeline-parallel (PP) stage order:", dpNote:n=>`× ${n} DP replicas (each holds a full model copy and shares the load)`,
+  topoInvalid:"Topology is invalid — fix it first.",
+  swTitle:"Recommended E-W scale-out switches", swSub:(n,nic)=>`East-west GPU fabric only (excludes north-south mgmt/storage); ${n} nodes × one NIC per GPU = ${nic} NIC ports (source: Lenovo EveryScale lp0900)`,
+  swH:["Switch model","Speed","Ports","Suggested qty"],
+  swFlat:"1 unit (flat, single tier)", swTier:(l,s)=>`${l+s} units (${l} leaf + ${s} spine, 1:1 non-blocking)`,
+  swNote:"Estimated at one NIC per GPU, 1:1 non-blocking; rail-optimized or 2:1 oversubscribed designs differ. Full list: <a href='https://lenovopress.lenovo.com/lp0900-lenovo-everyscale-lesi' target='_blank' rel='noopener'>Lenovo EveryScale lp0900</a>. XDR switches require ConnectX-8.",
+  cardRefresh:"🔄 Refresh",
+  srvRefreshOk:n=>`Synced server-support matrix for ${n} GPUs from lp0768.`,
+  swRefreshOk:(v,added,stale)=>`Checked against lp0900: ${v} models still listed` + (stale.length?`; possibly withdrawn: ${stale.join(", ")}`:"") + (added.length?`; new models not yet in this tool: ${added.join(", ")} (see lp0900 for specs)`:""),
+  swRefreshCors:`Could not reach Lenovo Press (direct fetch and CORS proxies all failed) — keeping the 2026-07 snapshot. Open <a href="https://lenovopress.lenovo.com/lp0900-lenovo-everyscale-lesi" target="_blank" rel="noopener">lp0900</a> for the latest list, or retry later.`,
+  topoErr:(g,N)=>`Invalid config: TP × PP (${g}) must divide the total GPU count (${N}). DP doesn't work out.`,
+  fixBtn:"Auto-fix", fixed:(tp,pp)=>`Fixed: TP ${tp} × PP ${pp}`,
+  strat:"Parallelism strategy", strat2:"(how the model is distributed)",
+  sTp:"Tensor Parallel — split every layer across GPUs", sPp:"Pipeline Parallel — assign layer ranges to GPUs",
+  sRep:"Replica / Data Parallel — full model copy per GPU",
+  bSingle:"Single GPU — n/a", bNvl:"NVLink high-speed interconnect", bPcieWarn:"PCIe Bottleneck Warning",
+  bPp:"PCIe/Ethernet Friendly", bMax:"Max Throughput", bBridge:"Within NVLink Bridge domain",
+  bCross:"⚠ TP crosses nodes — severe bottleneck", bBeyond:"⚠ TP beyond NVBridge domain — falls back to PCIe",
+  hTp:"Every layer's compute is split across GPUs; bandwidth roughly aggregates, but each token needs all-reduce — interconnect speed matters a lot.",
+  hPp:"Layer ranges are assigned per GPU; tiny interconnect traffic. Single-stream speed capped by one GPU's bandwidth; throughput scales with batching.",
+  hRep:"Each GPU loads a complete copy. Max concurrent throughput, but the model must fit in one GPU.",
+  hCross:"Keep TP ≤ GPUs per node — cross-node all-reduce is throttled by the inter-node network.",
+  st:{okay:"✓ Plenty of room", moderate:"✓ Fits", high:"! Tight", very_high:"▲ Very tight", insufficient:"✕ Doesn't fit"},
+  parts:{weights:"Model weights", kv:"KV cache", act:"Activations", overhead:"Framework overhead", grads:"Gradients", optimizer:"Optimizer states"},
+  total:"Total", avail:c=>`${c} available`, over:o=>`▲ ${o} over`,
+  perGpu:" (per GPU)", perRep:(g)=>` (per ${g}-GPU replica)`, agg:n=>` (${n} GPUs combined)`,
+  aggCluster:(nodes,per)=>` (${nodes} nodes × ${per} GPUs)`,
+  perRepNote:(g,tot,cap,dp)=>`Constraint: each DP replica needs ${tot} ≤ ${cap} (${g} GPUs) · ${dp} replicas total`,
+  ftClusterNote:(nodes,per,eff)=>`Cluster fine-tuning: ${nodes} nodes × ${per} GPUs, estimated with FSDP/ZeRO-3 full sharding (weights/grads/optimizer spread across all GPUs); cross-node gradient sync efficiency ×${eff}.`,
+  ftShardHint:"Fine-tuning is estimated with FSDP/ZeRO-3 full sharding — memory pools across every GPU in every node; TP/PP/DP need not be set. The inter-node network affects gradient-sync speed.",
+  swFtNote:g=>`<b>Fine-tuning is the most E-W-network-sensitive workload</b>: each optimizer step all-reduces ≈ ${g} of gradients (2 × trainable params × BF16), so fabric bandwidth enters every step. Efficiency differences (already applied to training throughput): InfiniBand XDR ×0.93 (RDMA + SHARP in-network aggregation) > Spectrum-X 800GbE / IB NDR ×0.90 > Spectrum-X 400GbE ×0.87 > 200GbE ×0.75 > 100GbE ×0.65 — switch the inter-node fabric above to compare tokens/s and training time.`,
+  repCap:(c,n,cn)=>`${c} per GPU · ${cn} across ${n} GPUs (replica mode does not pool model memory)`,
+  dpCap:(dp)=>` · ${dp} model replicas (DP)`,
+  tPer:"Per-stream speed", tPerD:"Memory-bandwidth roofline",
+  tTot:"Total throughput", tTotD:s=>`across ${s} streams`, tTotD1:"single stream",
+  tTtft:"Time to first token", tTtftD:s=>`prefill of ${s} tokens`,
+  tKv:"KV / 1K tokens", tPow:"Total GPU power (TDP)", tPowD:n=>`${n} × GPU TDP`,
+  kvD:{gqa:h=>`GQA, ${h} KV heads`, mla:"MLA compressed latent", swa:"sliding-window hybrid", linear:"KV only on full-attention layers", mamba:"KV only on attention layers", csa:"CSA/HCA compressed sparse attention"},
+  qh:{fp32:"4 bytes/param — research use only", bf16:"2 bytes/param — the baseline", fp16:"2 bytes/param",
+      fp8:"1 byte/param — native on Hopper/Ada and newer", fp4:"~0.53 bytes/param incl. scales — native on Blackwell (NVFP4)"},
+  qhNative:(gpu,q)=>`⚠ ${gpu} has no native ${q} Tensor Cores: weights can still be stored in ${q} (software dequant), but compute falls back to higher precision.`,
+  notNative:" (not native)",
+  mig:(m,gb)=>m>0?`MIG up to ${m} instances${gb?` (@${gb}GB)`:""}`:"No MIG",
+  gpuRefreshBtn:"🔄 Refresh GPU list", gpuRefreshSt:"Sync sellable models & server support from Lenovo lp0768 (built-in snapshot: 2026-07)",
+  gpuRefreshing:"Contacting Lenovo Press…",
+  gpuRefreshOk:(n,wd)=>`Synced server-support matrix for ${n} GPUs${wd?`; detected withdrawn: ${wd}`:""}`,
+  gpuRefreshNone:"Connected, but the page tables could not be parsed — keeping the built-in snapshot; refer to lp0768 directly.",
+  gpuRefreshCors:`Could not reach Lenovo Press (direct fetch and CORS proxies all failed — possibly a temporary network/proxy issue) — keeping the 2026-07 snapshot. Check <a href="https://lenovopress.lenovo.com/lp0768-thinksystem-thinkagile-gpu-summary" target="_blank" rel="noopener">lp0768</a> for the latest availability, or retry later.`,
+  noFit:"Doesn't fit: try lower precision (FP8/FP4), shorter context, larger TP×PP, or more nodes/GPUs.",
+  repNoFit:(t,c)=>`<b>Replica mode requires the full model to fit in each single GPU</b> (${t} &gt; ${c} per GPU); capacity does not multiply.`,
+  repAlt:(n,cn,at)=>`Tensor or pipeline parallelism pools all ${n} GPUs (${cn}); estimated ${at} — it fits → <a href="#" id="swapStrat">switch to pipeline parallel</a>`,
+  repAltNo:(n,cn)=>`Even pooling ${n} GPUs (${cn}) is not enough — lower the precision or add GPUs.`,
+  invalidMsg:"Topology is invalid — fix TP × PP vs. total GPU count first.",
+  ftTrain:"Trainable params", ftFull:"full model", ftLora:r=>`LoRA rank ${r}`,
+  ftTps:"Training throughput", ftTok:"Total training tokens", ftTokD:(s,e)=>`${s} samples × ${e} epochs`,
+  ftTime:"Estimated training time", ftDay:"days", ftHr:"hours", ftNoFit:"⚠ Doesn't fit as configured — time indicative only",
+  ftNote:"Training activations estimated as fp32 logits + per-layer residency; Liger-kernel / chunked CE reclaims most logits memory.",
+  srvTitle:"Lenovo ThinkSystem server support", srvSub:g=>`${g} installs in these currently-sold systems (source: Lenovo Press lp0768, 2026-07)`,
+  srvH:["Server","Max GPUs / system","Meets this config"], srvReq:n=>`This config needs ${n} per node`,
+  srvNote:"See <a href='https://lenovopress.lenovo.com/lp0768-thinksystem-thinkagile-gpu-summary' target='_blank' rel='noopener'>Lenovo Press lp0768</a> for the authoritative, up-to-date support matrix.",
+  tags:{moe:"MoE", dense:"Dense", multi:"Multimodal", text:"Text-only",
+        gqa:"GQA attention", mla:"MLA compressed KV", swa:"Sliding-window hybrid", linear:"Linear-hybrid attention", mamba:"Mamba hybrid", csa:"Compressed sparse attention (CSA)"},
+  hfLink:r=>`View ${r} on Hugging Face ↗`, estWarn:"⚠ Some architecture/spec parameters are estimates — results indicative only",
+  autoFeat:"Auto-parsed from Hugging Face config.json (active params are rough estimates)",
+ },
+};
+const FEATURES_EN = {
+ "glm-4.5":"Flagship MoE with hybrid thinking; agentic + reasoning + coding",
+ "glm-4.5-air":"Lightweight MoE; agentic model deployable on consumer hardware",
+ "glm-4.6":"Context 128K→200K; stronger coding & agent skills",
+ "glm-4.7":"Interleaved/Preserved Thinking; flagship agentic coder",
+ "glm-4.7-flash":"Light MoE with MLA-compressed KV; top local coding/agent pick",
+ "glm-5":"MLA + DSA sparse attention flagship; 28.5T-token pretrain",
+ "glm-5.2":"1M context, IndexShare sparse attention; long-horizon agent flagship",
+ "ds-r1-0528":"R1 reasoning refresh (V3 arch); fewer hallucinations, better tool use",
+ "ds-v3.1":"Hybrid think/non-think in one model; agent-focused",
+ "ds-v3.2":"MLA + DSA sparse attention (lightning indexer) cuts long-context cost",
+ "ds-v4.1-flash":"Asymmetric Causal Encoder-Decoder: only 8B active for prefill, 16B for decode; 763B of weights on HF (552B backbone + Engram n-gram memory tables etc.), native FP8 with FP4 experts, image+text, 1M context; KV ≈ 1/4 of V4-Flash (estimate)",
+ "ds-v4-pro":"V4-Pro GA (supersedes the April preview): CSA/HCA compressed sparse attention + DSpark speculative-decoding module, native FP8 with FP4 experts, 1M context; KV estimated from the config's compress ratios (28 layers ÷4, 29 layers ÷128)",
+ "ds-v4-flash":"V4-Flash GA: same CSA/HCA design + DSpark speculative-decoding module, native FP8 with FP4 experts, 1M context; KV estimated from the config's compress ratios (20 layers ÷4, 19 layers ÷128)",
+ "qwen4-35b":"First open Qwen4 weights: Gated DeltaNet linear + Qwen Sparse Attention hybrid, 256 experts top-8 + 1 shared, native 1M context; 57B of weights in total (35B model + 20B n-gram embedding + 2B MTP)",
+ "qwen3.8-flash-next":"Preview of the Qwen4 architecture: 512 experts top-10 + 1 shared, QSA sparse attention; 180B of weights in total (125B model + 51B n-gram + 4B MTP), 256K context (extensible to 1M); Qwen Community license — check before commercial use",
+ "qwen3.8-27b":"Successor to Qwen3.6-27B: same dense multimodal architecture with much stronger agentic / coding scores and adjustable reasoning effort; 256K context (extensible to 1M)",
+ "qwen3.8-2.4t":"Qwen's largest open weights: 2.4T MoE (512 experts top-10 + 1 shared), text-only, long-horizon agents and coding; custom licence — check before commercial use",
+ "glm-5.3":"Same base model as GLM-5.2 with post-training for coding and long-horizon tasks, 1M context; licence changed to custom terms (not MIT) — check before commercial use",
+ "glm-5.3-flash":"First natively multimodal GLM-5 model: sparse + KDA linear hybrid attention (only 11 of 45 layers keep KV), mHC hyper-connections, 1M context",
+ "kimi-k2.6":"Native multimodal agentic model: long-horizon coding, agent swarms of up to 300 sub-agents, native INT4",
+ "mimo-v2.6-pro":"V2.5-Pro architecture (60 sliding-window + 10 global layers) with large-scale mixed RL; omni-modal (text/image/video/audio), big gains on agentic / coding benchmarks, 1M context",
+ "mimo-v2.6-flash":"Lite V2.6 (39 sliding-window + 9 global layers, 256 experts top-8), omni-modal, 1M context; parameter count not published — the V2.5 figure 310B-A15B is assumed",
+ "inkling-2-small":"Inkling 2 generation: 384 experts top-8, 40 local + 8 global attention layers, trained natively in NVFP4 (MXFP8 also available), text + image input, 1M context",
+ "inkling-2-mini":"Looped transformer: 24 layers of weights with the middle 12 run three times (48 effective layers); 3.4B active per token (~5.4B effective — this tool uses 5.4B); ~20 GB in NVFP4, runs on a single DGX Spark",
+ "nemo3.5-super-vl":"Nemotron 3 Super backbone plus a C-RADIO vision stack (text/image/video), 1M context and native MTP speculative decoding; only 7 of 79 blocks are attention layers that keep KV; NVIDIA suggests 4×H100 or 2×GB200",
+ "mistral-large-4":"MoE with 128 experts, 4 routed + 1 shared; MLA + sparse attention; DSpark speculative decoding (up to 1.9× throughput per Mistral); native FP8 plus an NVFP4 build; 1M context; licence restricts MaaS use; KV ignores cross-layer sharing (conservative)",
+ "mistral-medium-3.5":"128B dense multimodal with per-request reasoning effort; Mistral's examples deploy it with 8-way TP; being dense, every token reads all the weights, so single-stream speed is modest",
+ "qwen3-235b-2507":"Qwen3 flagship MoE, 2507 refresh; native 256K context",
+ "qwen3-30b-2507":"The consumer-GPU favourite light MoE; 256K context",
+ "qwen3-next-80b":"Gated DeltaNet linear attention + ultra-sparse MoE; only 1/4 of layers keep KV",
+ "qwen3.5-397b":"Qwen3.5 open flagship: linear-hybrid attention, native-vision MoE",
+ "qwen3.6-35b":"3B-active multimodal MoE with MTP; best local value",
+ "qwen3.6-27b":"Dense + linear-hybrid attention; tiny KV cache, multimodal",
+ "kimi-k2":"1T MoE agentic flagship; strong tool use and coding",
+ "kimi-k2-think":"Native INT4 (QAT) reasoning model; 200+ chained tool calls",
+ "kimi-k2.5":"K2 base + MoonViT native multimodal (image/video); agent swarm",
+ "kimi-k2.7":"Coding-specialised; ~30% fewer reasoning tokens",
+ "kimi-k3":"First open 3T-class model: KDA linear + Gated MLA hybrid (only 24 of 93 layers keep KV), 896 experts top-16 + 2 shared, native MXFP4, text/image/video multimodal, 1M context",
+ "mimo-vl-7b":"7B LLM + native-resolution ViT; think toggle",
+ "mimo-v2-flash":"128-token micro sliding window + 5:1 hybrid attention; throughput monster",
+ "mimo-v2.5":"Omni-modal (text/image/video/audio); 1M context",
+ "mimo-v2.5-pro":"Open 1T club: 6:1 SWA + triple-MTP decoding",
+ "gpt-oss-120b":"OpenAI's open flagship; native MXFP4 runs on a single H100",
+ "gpt-oss-20b":"Runs in 16 GB of memory; ~12 GB in MXFP4",
+ "gemma-4-31b":"Gemma 4 dense flagship; 256K context, shared KV in final layers",
+ "gemma-4-26b-moe":"First Gemma MoE: 128 fine-grained experts, top-8 + shared",
+ "gemma-4-12b":"Encoder-free native image+audio input; fits 16 GB VRAM",
+ "gemma-4-e4b":"PLE on-device omni-modal: 8B total / 4.5B effective params",
+ "inkling":"Thinking Machines' first open-weights model: native multimodal MoE, 5:1 SWA, MTP speculative decoding, adjustable reasoning effort",
+ "nemo-super-49b":"NAS-distilled from Llama-3.3-70B; single-H100 inference",
+ "nemo-nano-9b":"Mamba-2 hybrid (4 of 56 layers are attention); tiny KV",
+ "nemo3-nano-30b":"Mamba-2 + MoE hybrid; 1M context",
+ "nemo3-super-120b":"LatentMoE + Mamba-2 hybrid; NVFP4-trained, MTP speculative decoding",
+ "magistral-small":"Open reasoning model with vision; [THINK] traces",
+ "mistral-large-3":"Mistral's first open flagship MoE (MLA) + 2.5B vision encoder",
+ "ministral-3-14b":"Dense small powerhouse + Pixtral vision; 256K context",
+ "mistral-small-4":"3-in-1 (Instruct + Reasoning + Devstral); MLA + 128 experts",
+};
+
+document.documentElement.setAttribute("data-theme","dark");   // 預設深色模式(可用右上角切換)
+let lang = "zh", mode = "inf", topoMode = "rig";
+const L = () => I18N[lang];
+const $ = id => document.getElementById(id);
+const fmt = (x,d=1) => x.toLocaleString("en-US",{minimumFractionDigits:d, maximumFractionDigits:d});
+const fmtGB = x => x >= 1000 ? fmt(x/1000,2)+" TB" : fmt(x,1)+" GB";
+const curGpu = () => GPUS.find(x=>x.key===$("gpu").value);
+const curModel = () => MODELS.find(x=>x.key===$("model").value);
+
+$("themeBtn").onclick = () => {
+  const r = document.documentElement;
+  const cur = r.getAttribute("data-theme");
+  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  r.setAttribute("data-theme", (cur ? cur==="dark" : dark) ? "light" : "dark");
+};
+$("langBtn").onclick = () => { lang = lang==="zh" ? "en" : "zh"; applyLang(); };
+
+function applyLang(){
+  const t = L();
+  document.documentElement.lang = lang==="zh" ? "zh-Hant" : "en";
+  $("langBtn").textContent = lang==="zh" ? "EN" : "中";
+  $("subT").textContent = t.sub;
+  $("tabInf").textContent = t.tabInf; $("tabFt").textContent = t.tabFt; $("tabMulti").textContent = t.tabMulti;
+  $("wlTitle").textContent = t.wlTitle; $("wlHint").textContent = t.wlHint; $("wlAdd").textContent = t.wlAdd;
+  renderWorkloads();
+  $("modelL").textContent = t.model;
+  $("refreshBtn").textContent = t.refreshBtn; $("refreshSt").textContent = t.refreshSt;
+  $("gpuRefreshBtn").textContent = t.gpuRefreshBtn; $("gpuRefreshSt").textContent = t.gpuRefreshSt;
+  $("wqL").textContent = t.wq; $("kvqL").textContent = t.kvq; $("ctxL").textContent = t.ctx;
+  $("customModel").placeholder = t.customPh; $("customAdd").textContent = t.customAdd;
+  $("kvOffL").textContent = t.kvOffL; $("hotL").textContent = t.hotL; $("hitL").textContent = t.hitL;
+  $("kvOffHint").textContent = t.kvOffHint;
+  const ko = $("kvOff").options; ko[0].text = t.kvOffNone; ko[1].text = t.kvOffLm; ko[2].text = t.kvOffDy;
+  $("runtimeL").textContent = t.runtimeL;
+  const ro = $("runtime").options; ro[0].text = t.rtAuto; ro[7].text = t.rtGeneric;
+  $("specL").textContent = t.specL; $("specAccL").textContent = t.specAccL; $("specHint").textContent = t.specHint;
+  $("elecL").textContent = t.elecL; $("pueL").textContent = t.pueL; $("co2L").textContent = t.co2L;
+  $("batchL").textContent = t.batch; $("usersL").textContent = t.users;
+  $("methodL").textContent = t.method;
+  $("method").options[1].text = t.mQlora; $("method").options[2].text = t.mFull;
+  $("ckptL").textContent = t.ckpt; $("samplesL").textContent = t.samples;
+  $("hwL").textContent = t.hw; $("tabRig").textContent = t.rig; $("tabCluster").textContent = t.cluster;
+  $("nGpuL").textContent = t.nGpu; $("icL").textContent = t.ic; $("icL2").textContent = t.ic;
+  $("nodesL").textContent = t.nodes; $("perNodeL").textContent = t.perNode;
+  $("tpL").textContent = t.tpDim; $("ppL").textContent = t.ppDim; $("inodeL").textContent = t.inode;
+  $("dpL").textContent = t.dpDim; $("dpHint").textContent = t.dpHint;
+  $("ftShardHint").textContent = t.ftShardHint;
+  $("explainLink").textContent = t.explainLink; $("modalTitle").textContent = t.explainTitle;
+  $("fixBtn").textContent = t.fixBtn;
+  $("stratL").textContent = t.strat; $("stratL2").textContent = t.strat2;
+  const so = $("strategy").options; so[0].text = t.sTp; so[1].text = t.sPp; so[2].text = t.sRep;
+  $("srvTitle").textContent = t.srvTitle;
+  $("topoTitle").textContent = t.topoTitle; $("swTitle").textContent = t.swTitle;
+  $("srvRefreshBtn").textContent = t.cardRefresh; $("swRefreshBtn").textContent = t.cardRefresh;
+  $("viewCompact").textContent = t.viewCompact; $("viewFull").textContent = t.viewFull;
+  $("outL").textContent = t.outL; $("cmpTitle").textContent = t.cmpTitle; $("measL").textContent = t.measL;
+  $("cmpNote").textContent = t.cmpNote;
+  $("about").innerHTML = t.about(SIZER_META.version, SIZER_META.updated, SIZER_META.apxml.version, SIZER_META.apxml.date);
+  rebuildGpuSelect();
+  rebuildGpuDeps();
+  update();
+}
+let topoView = "compact";
+$("viewCompact").onclick = () => { topoView="compact"; $("viewCompact").classList.add("on"); $("viewFull").classList.remove("on"); update(); };
+$("viewFull").onclick = () => { topoView="full"; $("viewFull").classList.add("on"); $("viewCompact").classList.remove("on"); update(); };
+
+// ===== 下拉選單 =====
+function rebuildModelSelect(keep){
+  const sel = $("model"); const cur = keep ?? sel.value; sel.innerHTML = "";
+  const fams = [...new Set(MODELS.map(m=>m.family))];
+  fams.forEach(f => {
+    const og = document.createElement("optgroup"); og.label = f;
+    MODELS.filter(m=>m.family===f).sort((a,b)=>(b.date||"").localeCompare(a.date||""))
+      .forEach(m => og.appendChild(new Option(`${m.name}(${m.date})`, m.key)));
+    sel.appendChild(og);
+  });
+  sel.value = MODELS.some(m=>m.key===cur) ? cur : MODELS[0].key;
+}
+rebuildModelSelect("qwen3.8-27b");
+// GPU 下拉:Lenovo 在售 / 參考基準 兩組
+function rebuildGpuSelect(){
+  const t = L(), sel = $("gpu"), cur = sel.value || "h200-sxm"; sel.innerHTML = "";
+  const og1 = document.createElement("optgroup"); og1.label = t.gpuGrpSell;
+  const og2 = document.createElement("optgroup"); og2.label = t.gpuGrpRef;
+  GPUS.forEach(g => (g.ref ? og2 : og1).appendChild(new Option(g.name, g.key)));
+  sel.appendChild(og1); if (og2.children.length) sel.appendChild(og2);
+  sel.value = GPUS.some(g=>g.key===cur) ? cur : "h200-sxm";
+}
+rebuildGpuSelect();
+KV_QUANTS.forEach(q => $("kvq").add(new Option(q.name, q.key)));
+$("gpu").value = "h200-sxm"; $("kvq").value = "fp8";
+
+function rebuildWq(){
+  const g = curGpu();
+  const t = L();
+  const sel = $("wq"); const cur = sel.value || "fp8"; sel.innerHTML = "";
+  WEIGHT_QUANTS.forEach(q => {
+    const native = !((q.key==="fp4" && !g.tf4) || (q.key==="fp8" && !g.tf8));
+    sel.add(new Option(q.name + (native ? "" : t.notNative), q.key));
+  });
+  sel.value = cur;
+}
+
+function setMode(m2){
+  mode = m2;
+  ["tabInf","tabFt","tabMulti"].forEach(id => $(id).classList.remove("on"));
+  $(m2==="inf"?"tabInf":m2==="ft"?"tabFt":"tabMulti").classList.add("on");
+  const multi = m2==="multi";
+  $("singleModelWrap").style.display = multi ? "none" : "";
+  $("multiWrap").style.display = multi ? "" : "none";
+  // 單模型共用的精度/context/batch 欄位在多模型時隱藏(各工作負載自帶)
+  $("wq").parentElement.parentElement.style.display = multi ? "none" : "";   // 精度 row2
+  $("quantHint").style.display = multi ? "none" : "";
+  $("ioWrap").style.display = multi ? "none" : "";                           // 輸入/輸出 tokens 區塊
+  $("outWrap").style.display = m2==="inf" ? "" : "none";                     // 輸出 tokens 只在推論模式使用
+  $("cmpCard").style.display = m2==="inf" ? "" : "none";
+  $("batch").parentElement.parentElement.style.display = multi ? "none" : ""; // batch/users row2
+  $("ftOnly").style.display = m2==="ft" ? "" : "none";
+  $("kvqWrap").style.display = m2==="inf" ? "" : "none";
+  $("kvOffWrap").style.display = m2==="inf" ? "" : "none";
+  $("specWrap").style.display = m2==="inf" ? "" : "none";
+  $("runtimeWrap").style.display = m2==="ft" ? "none" : "";
+  $("usersWrap").style.display = "";
+  syncTopoVis(); update();
+}
+$("tabInf").onclick = () => setMode("inf");
+$("tabFt").onclick = () => setMode("ft");
+$("tabMulti").onclick = () => setMode("multi");
+
+// ===== 多模型工作負載狀態 =====
+let workloads = [
+  { model:"glm-4.5-air",  wq:"fp8", kvq:"fp8", seq:16384, batch:1, users:20 },
+  { model:"qwen3.6-27b",  wq:"fp8", kvq:"fp8", seq:32768, batch:1, users:8 },
+];
+function renderWorkloads(){
+  const t = L();
+  const list = $("wlList"); list.innerHTML = "";
+  workloads.forEach((w, i) => {
+    const div = document.createElement("div");
+    div.className = "wl";
+    const modelOpts = MODELS.map(m=>`<option value="${m.key}" ${m.key===w.model?"selected":""}>${m.name}</option>`).join("");
+    const wqOpts = WEIGHT_QUANTS.map(q=>`<option value="${q.key}" ${q.key===w.wq?"selected":""}>${q.name}</option>`).join("");
+    const kvOpts = KV_QUANTS.map(q=>`<option value="${q.key}" ${q.key===w.kvq?"selected":""}>${q.name}</option>`).join("");
+    div.innerHTML = `
+      <div class="wl-h"><span class="wt"><span class="wl-dot" style="background:${STAGE_COLORS[i%6]}"></span>${t.wlName(i+1)}</span>
+        ${workloads.length>1?`<button class="wl-x" data-i="${i}" title="remove">✕</button>`:""}</div>
+      <label class="g">${t.wlModel}</label><select data-i="${i}" data-k="model">${modelOpts}</select>
+      <div class="row2" style="margin-top:6px">
+        <div><label class="g">${t.wlWq}</label><select data-i="${i}" data-k="wq">${wqOpts}</select></div>
+        <div><label class="g">${t.wlKvq}</label><select data-i="${i}" data-k="kvq">${kvOpts}</select></div>
+      </div>
+      <div class="row3">
+        <div><label class="g">${t.wlSeq}</label><input type="number" data-i="${i}" data-k="seq" min="1024" step="1024" value="${w.seq}"></div>
+        <div><label class="g">${t.wlBatch}</label><input type="number" data-i="${i}" data-k="batch" min="1" value="${w.batch}"></div>
+        <div><label class="g">${t.wlUsers}</label><input type="number" data-i="${i}" data-k="users" min="1" value="${w.users}"></div>
+      </div>`;
+    list.appendChild(div);
+  });
+  list.querySelectorAll("select,input").forEach(el => el.addEventListener("change", e => {
+    const i = +e.target.dataset.i, k = e.target.dataset.k;
+    workloads[i][k] = (k==="model"||k==="wq"||k==="kvq") ? e.target.value : (+e.target.value||1);
+    e.stopPropagation(); update();
+  }));
+  list.querySelectorAll(".wl-x").forEach(b => b.onclick = () => { workloads.splice(+b.dataset.i,1); renderWorkloads(); update(); });
+}
+$("wlAdd").onclick = () => {
+  if (workloads.length >= 6) return;
+  workloads.push({ model:"gpt-oss-20b", wq:"fp4", kvq:"fp8", seq:8192, batch:1, users:4 });
+  renderWorkloads(); update();
+};
+$("tabRig").onclick = () => { topoMode="rig"; $("tabRig").classList.add("on"); $("tabCluster").classList.remove("on"); syncTopoVis(); update(); };
+$("tabCluster").onclick = () => { topoMode="cluster"; $("tabCluster").classList.add("on"); $("tabRig").classList.remove("on"); syncTopoVis(); update(); };
+function syncTopoVis(){
+  $("rigWrap").style.display = topoMode==="rig" ? "" : "none";
+  $("clusterWrap").style.display = topoMode==="cluster" ? "" : "none";
+  // 微調(FSDP/ZeRO-3)與多模型(固定 TP=節點內/PP=跨節點)不需 TP/PP/DP 手動設定
+  const ft = mode==="ft";
+  const hideAdv = ft || mode==="multi";
+  $("tpppRow").style.display = hideAdv ? "none" : "";
+  $("dpWrap").style.display = hideAdv ? "none" : "";
+  $("ic2Wrap").style.display = ft ? "none" : "";
+  $("dpHint").style.display = hideAdv ? "none" : "";
+  $("ftShardHint").style.display = ft && topoMode==="cluster" ? "" : "none";
+  $("stratWrap").style.display = mode==="multi" ? "none" : "";
+}
+
+function icSelectFill(sel, g){
+  const cur = sel.value; sel.innerHTML = "";
+  g.ics.forEach(k => sel.add(new Option(INTERCONNECTS[k].label(g), k)));
+  if ([...sel.options].some(o=>o.value===cur)) sel.value = cur;
+}
+function rebuildGpuDeps(resetDefaults){
+  const t = L();
+  const g = curGpu();
+  const nSel = $("nGpu"); const curN = +nSel.value || 1; nSel.innerHTML = "";
+  const opts = [...new Set([1, ...g.perNodeOpts])].filter(n=>n<=Math.max(...g.perNodeOpts));
+  opts.forEach(n=>nSel.add(new Option(n, n)));
+  // SXM/OAM 預設 8、GB200 NVL4 預設 4、GB300 預設 72、PCIe 卡預設 1
+  nSel.value = resetDefaults ? (opts.includes(g.defaultN) ? g.defaultN : opts[opts.length-1])
+             : (opts.includes(curN) ? curN : (opts.includes(g.defaultN) ? g.defaultN : opts[0]));
+
+  const pSel = $("perNode"); const curP = +pSel.value; pSel.innerHTML = "";
+  g.perNodeOpts.forEach(n=>pSel.add(new Option(n, n)));
+  pSel.value = resetDefaults ? (g.perNodeOpts.includes(g.defaultN) ? g.defaultN : g.perNodeOpts[g.perNodeOpts.length-1])
+             : (g.perNodeOpts.includes(curP) ? curP : g.perNodeOpts[g.perNodeOpts.length-1]);
+
+  icSelectFill($("interconnect"), g);
+  icSelectFill($("interconnect2"), g);
+  const iSel = $("internode"); const curI = iSel.value; iSel.innerHTML = "";
+  INTERNODE.forEach(x => iSel.add(new Option(x.label, x.key)));
+  iSel.value = [...iSel.options].some(o=>o.value===curI) ? curI : "ib-ndr";
+
+  rebuildWq();
+  $("gpuHint").textContent = `${g.vram} GB · ${fmt(g.bw,0)} GB/s · TDP ${g.tdp} W · ${t.mig(g.mig, g.migGB)}${g.migNote?`(${g.migNote})`:""} · FP16 ${g.tf16} TF` +
+    (g.tf8?` · FP8 ${g.tf8} TF`:"") + (g.tf4?` · FP4 ${g.tf4} TF`:"");
+}
+rebuildGpuDeps(true);
+$("gpu").addEventListener("change", () => rebuildGpuDeps(true));
+
+// Context 滑桿上限依模型動態調整
+function syncSeqRange(){
+  const m = curModel();
+  const s = $("seq");
+  const maxExp = Math.log2(m.ctx);
+  s.max = maxExp;
+  if (+s.value > maxExp) s.value = maxExp;
+  $("seqNum").max = m.ctx;
+  if (+$("seqNum").value > m.ctx) $("seqNum").value = m.ctx;
+}
+$("model").addEventListener("change", syncSeqRange);
+
+function renderModelInfo(m){
+  const t = L();
+  const tags = [];
+  tags.push(`<span class="mtag hl">${m.moe ? t.tags.moe : t.tags.dense}</span>`);
+  tags.push(`<span class="mtag hl">${m.modality==="multi" ? t.tags.multi : t.tags.text}</span>`);
+  tags.push(`<span class="mtag">${t.tags[m.attn]}</span>`);
+  tags.push(`<span class="mtag">${m.params>=1000 ? fmt(m.params/1000,2)+"T" : m.params+"B"}${m.active?` · A${m.active}B`:""}</span>`);
+  tags.push(`<span class="mtag">Ctx ${m.ctx>=1048576 ? "1M" : Math.round(m.ctx/1024)+"K"}</span>`);
+  if (m.license) tags.push(`<span class="mtag">${m.license}</span>`);
+  const feat = m.fresh ? t.autoFeat : (lang==="en" ? (FEATURES_EN[m.key] ?? m.feature) : m.feature);
+  $("minfo").innerHTML = `<div class="mtags">${tags.join("")}</div>
+    <div class="mfeat">${feat}</div>
+    <a class="mlink" href="https://huggingface.co/${m.repo}" target="_blank" rel="noopener">${t.hfLink(m.repo)}</a>
+    ${m.est ? `<div class="mwarn">${t.estWarn}</div>` : ""}`;
+}
+
+$("refreshBtn").onclick = async () => {
+  const t = L();
+  const btn = $("refreshBtn"), st = $("refreshSt");
+  btn.disabled = true; st.textContent = t.refreshing;
+  try {
+    const added = await refreshFromHF(12, msg => st.textContent = t.refreshQuery(msg));
+    rebuildModelSelect();
+    st.textContent = added.length
+      ? t.refreshAdded(added.length, added.slice(0,5).map(a=>a.name.replace(" · 新","")).join(", ") + (added.length>5?"…":""))
+      : t.refreshNone;
+  } catch(e){ st.textContent = t.refreshFail(e.message); }
+  btn.disabled = false; update();
+};
+
+// ===== 手動加入自訂/新開源模型(HF 名稱或 org/repo → config.json 解析) =====
+$("customAdd").onclick = async () => {
+  const t = L();
+  const q = $("customModel").value.trim();
+  const st = $("customSt"), btn = $("customAdd");
+  if (!q) return;
+  btn.disabled = true; st.textContent = t.customSearching(q);
+  try {
+    let repo = q.includes("/") ? q : null;
+    if (!repo){
+      const list = await fetch(`https://huggingface.co/api/models?search=${encodeURIComponent(q)}&limit=10&pipeline_tag=text-generation&sort=downloads&direction=-1`).then(r=>r.json());
+      const pick = (list||[]).find(x => !/gguf|awq|gptq|mlx|onnx/i.test(x.id));
+      if (!pick) throw new Error(lang==="zh" ? "找不到符合的模型" : "no matching model found");
+      repo = pick.id;
+    }
+    const sameRepo = m => [m.repo, ...(m.also||[])].some(r => r.toLowerCase() === repo.toLowerCase());
+    if (MODELS.some(sameRepo)){
+      const ex = MODELS.find(sameRepo);
+      rebuildModelSelect(ex.key); st.textContent = t.customOk(ex.name); btn.disabled = false; update(); return;
+    }
+    const [meta, cfg] = await Promise.all([
+      fetch(`https://huggingface.co/api/models/${repo}`).then(r=>r.json()),
+      fetch(`https://huggingface.co/${repo}/resolve/main/config.json`).then(r=>r.ok?r.json():null),
+    ]);
+    if (!cfg) throw new Error("config.json " + (lang==="zh" ? "無法讀取" : "unavailable"));
+    const e = parseHfConfig(repo, cfg, meta, lang==="zh" ? "自訂 Custom" : "Custom");
+    if (!e) throw new Error(lang==="zh" ? "config 缺少必要欄位" : "config missing required fields");
+    MODELS.push(e);
+    rebuildModelSelect(e.key);
+    st.textContent = t.customOk(e.name.replace(" · 新",""));
+    $("customModel").value = "";
+  } catch(err){ st.textContent = t.customFail(err.message); }
+  btn.disabled = false; update();
+};
+$("customModel").addEventListener("keydown", e => { if (e.key === "Enter"){ e.preventDefault(); $("customAdd").click(); } });
+
+$("gpuRefreshBtn").onclick = async () => {
+  const t = L();
+  const btn = $("gpuRefreshBtn"), st = $("gpuRefreshSt");
+  btn.disabled = true; st.textContent = t.gpuRefreshing;
+  try {
+    const r = await refreshGpusFromLenovo(msg => st.textContent = msg);
+    st.innerHTML = r.updated > 0
+      ? t.gpuRefreshOk(r.updated, r.withdrawnSeen.slice(0,3).join(", "))
+      : t.gpuRefreshNone;
+  } catch(e){ st.innerHTML = t.gpuRefreshCors; }
+  btn.disabled = false; update();
+};
+
+const seqOf = () => Math.max(256, Math.round(+$("seqNum").value) || 8192);
+const outOf = () => mode === "inf" ? Math.max(0, Math.round(+$("outTok").value) || 0) : 0;
+// 滑桿(對數)與數字欄雙向同步:滑桿快速調整,數字欄可輸入精確 token 數(例如 50000)
+$("seq").addEventListener("input", () => {
+  const m = curModel();
+  $("seqNum").value = Math.min(m.ctx, Math.round(Math.pow(2, +$("seq").value) / 256) * 256 || 1024);
+});
+$("seqNum").addEventListener("input", () => {
+  const v = Math.max(256, +$("seqNum").value || 256);
+  $("seq").value = Math.min(+$("seq").max, Math.max(+$("seq").min, Math.log2(v)));
+});
+function fmtDur(sec){
+  if (sec == null || !isFinite(sec)) return "—";
+  const zh = lang === "zh";
+  if (sec < 1) return fmt(sec*1000, 0) + " ms";
+  if (sec < 120) return fmt(sec, sec < 10 ? 2 : 1) + " s";
+  if (sec < 7200){ const tot = Math.round(sec), mm = Math.floor(tot/60), ss = tot % 60; return zh ? `${mm} 分 ${ss} 秒` : `${mm} min ${ss} s`; }
+  return fmt(sec/3600, 1) + (zh ? " 小時" : " h");
+}
+const PART_COLORS = { weights:"var(--s1)", kv:"var(--s2)", act:"var(--s3)", overhead:"var(--s4)", grads:"var(--s5)", optimizer:"var(--s6)" };
+const STATUS_COLORS = { okay:"var(--st-good)", moderate:"var(--st-good)", high:"var(--st-warn)", very_high:"var(--st-serious)", insufficient:"var(--st-crit)" };
+const ORDER_INF = ["weights","kv","act","overhead"];
+const ORDER_FT  = ["weights","grads","optimizer","act","overhead"];
+const tt = $("tt");
+
+function renderMeter(parts, order, totalGB, capGB){
+  const t = L();
+  const inner = $("meterInner"); inner.innerHTML = "";
+  const over = totalGB > capGB;
+  const scale = Math.max(totalGB, capGB);
+  order.forEach(k => {
+    const gb = parts[k]; if (!gb || gb < scale*0.001) return;
+    const d = document.createElement("div");
+    d.className = "seg"; d.style.background = PART_COLORS[k]; d.style.width = (gb/scale*100)+"%";
+    d.onmousemove = e => { tt.textContent = `${t.parts[k]}: ${fmtGB(gb)} (${fmt(gb/totalGB*100,1)}%)`;
+      tt.style.opacity=1; tt.style.left=(e.clientX+14)+"px"; tt.style.top=(e.clientY-10)+"px"; };
+    d.onmouseleave = () => tt.style.opacity = 0;
+    inner.appendChild(d);
+  });
+  const cl = $("capline");
+  if (over){ cl.style.display=""; cl.style.left = (capGB/scale*100)+"%"; } else cl.style.display="none";
+  $("capNote").textContent = t.avail(fmtGB(capGB));
+  $("overNote").innerHTML = over ? `<span class="over-flag">${t.over(fmtGB(totalGB-capGB))}</span>` : "";
+}
+function renderLegend(parts, order, totalGB){
+  const t = L();
+  const tb = $("legend"); tb.innerHTML = "";
+  order.forEach(k => { const gb = parts[k]; if (gb === undefined) return;
+    tb.insertRow().innerHTML = `<td><span class="chip" style="background:${PART_COLORS[k]}"></span>${t.parts[k]}</td>
+      <td class="num">${fmtGB(gb)}</td><td class="pct">${fmt(gb/totalGB*100,0)}%</td>`; });
+  tb.insertRow().innerHTML = `<td>${t.total}</td><td class="num">${fmtGB(totalGB)}</td><td class="pct">100%</td>`;
+}
+const tile = (t,v,u,d,hi) => `<div class="tile${hi?" hi":""}"><div class="t">${t}</div><div class="v">${v}${u?` <small>${u}</small>`:""}</div>${d?`<div class="d">${d}</div>`:""}</div>`;
+function setBadge(status){ const b=$("badge"); b.textContent = L().st[status]; b.style.color = STATUS_COLORS[status]; b.style.borderColor = STATUS_COLORS[status]; }
+function clearResults(msg){
+  $("totalGB").textContent = "—"; $("capGB").textContent = "—"; $("capTag").textContent = "";
+  $("badge").textContent = "—"; $("badge").style.color=""; $("badge").style.borderColor="";
+  $("meterInner").innerHTML = ""; $("capline").style.display="none";
+  $("capNote").textContent = ""; $("overNote").textContent = "";
+  $("legend").innerHTML = ""; $("tiles").innerHTML = ""; $("ftnote").innerHTML = msg || "";
+}
+
+function updateStrategyUI(n, g){
+  const t = L();
+  const s = $("strategy").value, b = $("stratBadge");
+  $("rigWrap").style.opacity = 1;
+  if (n === 1){ b.textContent = t.bSingle; b.className = "strat-badge ok"; $("stratHint").textContent=""; return; }
+  const ic = $("interconnect").value;
+  const nvlike = ic === "nvlink" || ic === "if";
+  const bridge = ic.startsWith("bridge");
+  if (s === "tp"){
+    if (nvlike){ b.textContent = t.bNvl; b.className = "strat-badge ok"; }
+    else if (bridge){
+      const dom = INTERCONNECTS[ic].domain(g);
+      if (n <= dom){ b.textContent = t.bBridge; b.className = "strat-badge ok"; }
+      else { b.textContent = t.bBeyond; b.className = "strat-badge warn"; }
+    }
+    else { b.textContent = t.bPcieWarn; b.className = "strat-badge warn"; }
+    $("stratHint").textContent = t.hTp;
+  } else if (s === "pp"){
+    b.textContent = t.bPp; b.className = "strat-badge ok"; $("stratHint").textContent = t.hPp;
+  } else {
+    b.textContent = t.bMax; b.className = "strat-badge max"; $("stratHint").textContent = t.hRep;
+  }
+}
+
+function renderServers(g, required){
+  const t = L();
+  if (!g.servers.length){        // 參考基準 GPU:沒有 Lenovo 伺服器支援矩陣
+    $("srvSub").innerHTML = t.srvRef(g.name); $("srvTable").innerHTML = ""; $("srvNote").innerHTML = t.srvNote; return;
+  }
+  $("srvSub").innerHTML = t.srvSub(g.name) + ` · <b>${t.srvReq(required)}</b>`;
+  const tb = $("srvTable"); tb.innerHTML = "";
+  const hr = tb.insertRow();
+  hr.innerHTML = `<th>${t.srvH[0]}</th><th style="text-align:right">${t.srvH[1]}</th><th style="text-align:right">${t.srvH[2]}</th>`;
+  const SRV_NOTE_EN = {
+    "HGX 4-GPU 機型(SXM 機板上限 4)":"HGX 4-GPU model (SXM board caps at 4)",
+    "8-DW GPU 機型(4-DW 機型上限 4)":"8-DW GPU model (4-DW model caps at 4)",
+    "HGX 8-GPU":"HGX 8-GPU", "HGX 8-GPU 水冷":"HGX 8-GPU, liquid-cooled",
+  };
+  g.servers.forEach(([name, max, note]) => {
+    const ok = max >= required;
+    const noteTxt = note ? (lang==="en" ? (SRV_NOTE_EN[note] ?? note) : note) : "";
+    tb.insertRow().innerHTML = `<td>ThinkSystem ${name}${noteTxt?`<div class="hint">${noteTxt}</div>`:""}</td><td class="num">${max}</td>
+      <td class="num">${ok?`<span class="ok-y">✓</span>`:`<span class="ok-n">✗</span>`}</td>`;
+  });
+  $("srvNote").innerHTML = t.srvNote;
+}
+
+function update(){
+  const t = L();
+  const m = curModel();
+  const g = curGpu();
+  const rtSel = runtimeOf($("runtime").value === "auto" ? "vllm" : $("runtime").value);
+  $("runtimeHint").textContent = ($("runtime").value === "auto" ? t.rtAutoPick + " · " : "") + t.runtimeHint;
+  syncSeqRange();
+  renderModelInfo(m);
+
+  const seqRaw = seqOf(), seq = Math.min(seqRaw, m.ctx);
+  const outTok = outOf();
+  const ctxCapTxt = m.ctx>=1048576?"1M":Math.round(m.ctx/1024)+"K";
+  $("ctxL").textContent = mode==="ft" ? t.ctxFt : t.ctx;
+  $("ctxHint").innerHTML = mode==="inf"
+    ? t.ctxHintIO(ctxCapTxt, Math.min(seq+outTok, m.ctx).toLocaleString(), seq+outTok > m.ctx)
+    : t.ctxHint(ctxCapTxt);
+  const wq = $("wq").value;
+  const noUnit = (wq==="fp8" && !g.tf8) || (wq==="fp4" && !g.tf4);
+  $("quantHint").textContent = t.qh[wq] + (noUnit ? " " + t.qhNative(g.name.split(" ").slice(0,2).join(" "), wq.toUpperCase()) : "");
+
+  // 拓撲
+  let topo, ic;
+  if (topoMode === "rig"){
+    const n = +$("nGpu").value;
+    const s = $("strategy").value;
+    ic = $("interconnect").value;
+    topo = s==="tp" ? {nodes:1, perNode:n, tp:n, pp:1}
+         : s==="pp" ? {nodes:1, perNode:n, tp:1, pp:n}
+         : {nodes:1, perNode:n, tp:1, pp:1};   // replica → DP=n
+    updateStrategyUI(n, g);
+    renderServers(g, n);
+  } else {
+    ic = $("interconnect2").value;
+    topo = { nodes:+$("nodes").value||1, perNode:+$("perNode").value, tp:+$("tpDim").value||1, pp:+$("ppDim").value||1 };
+    renderServers(g, topo.perNode);
+  }
+
+  if (mode === "multi"){
+    const r = computeMultiModel({ gpu:g.key, topo:{nodes:topo.nodes, perNode:topo.perNode},
+      ic, internode:$("internode").value, workloads, rt: rtSel });
+    lastCtx = { isMulti:true, r, m, g };
+    $("topoErr").style.display = "none"; $("dpLine").textContent = ""; $("topoCard").style.display = "none";
+    $("totalGB").textContent = fmt(r.totalGB,1);
+    $("capGB").textContent = fmt(r.capGB,0);
+    $("capTag").textContent = (topoMode==="cluster" ? t.aggCluster(topo.nodes, topo.perNode) : (r.N>1 ? t.agg(r.N) : ""))
+      + (rtSel.usable < 1 ? t.usableTag(Math.round(rtSel.usable*100)) : "");
+    setBadge(r.status);
+    // 自訂堆疊條:每個模型一段 + 開銷
+    const inner = $("meterInner"); inner.innerHTML = "";
+    const over = r.totalGB > r.capGB;
+    const scale = Math.max(r.totalGB, r.capGB);
+    r.items.forEach((x,i) => {
+      const gb = x.subtotal/1e9; if (gb < scale*0.001) return;
+      const d = document.createElement("div");
+      d.className = "seg"; d.style.background = STAGE_COLORS[i%6]; d.style.width = (gb/scale*100)+"%";
+      d.onmousemove = e => { tt.textContent = `${x.m.name}: ${fmtGB(gb)} (${fmt(gb/r.totalGB*100,1)}%)`;
+        tt.style.opacity=1; tt.style.left=(e.clientX+14)+"px"; tt.style.top=(e.clientY-10)+"px"; };
+      d.onmouseleave = () => tt.style.opacity = 0;
+      inner.appendChild(d);
+    });
+    const od = document.createElement("div");
+    od.className = "seg"; od.style.background = "var(--baseline)"; od.style.width = (r.overheadGB/scale*100)+"%";
+    od.onmousemove = e => { tt.textContent = `${t.mmOverhead}: ${fmtGB(r.overheadGB)}`;
+      tt.style.opacity=1; tt.style.left=(e.clientX+14)+"px"; tt.style.top=(e.clientY-10)+"px"; };
+    od.onmouseleave = () => tt.style.opacity = 0;
+    inner.appendChild(od);
+    const cl = $("capline");
+    if (over){ cl.style.display=""; cl.style.left = (r.capGB/scale*100)+"%"; } else cl.style.display="none";
+    $("capNote").textContent = t.avail(fmtGB(r.capGB));
+    $("overNote").innerHTML = over ? `<span class="over-flag">${t.over(fmtGB(r.totalGB-r.capGB))}</span>` : "";
+    // 圖例:每模型一列 + 開銷 + 合計
+    const tb = $("legend"); tb.innerHTML = "";
+    r.items.forEach((x,i) => {
+      tb.insertRow().innerHTML = `<td><span class="chip" style="background:${STAGE_COLORS[i%6]}"></span>${x.m.name}
+        <span class="hint">${x.w.wq.toUpperCase()} · ${x.seq.toLocaleString()} tok · b${x.w.batch}×${x.w.users}u</span></td>
+        <td class="num">${fmtGB(x.subtotal/1e9)}</td><td class="pct">${fmt(x.subtotal/1e9/r.totalGB*100,0)}%</td>`;
+    });
+    tb.insertRow().innerHTML = `<td><span class="chip" style="background:var(--baseline)"></span>${t.mmOverhead}</td>
+      <td class="num">${fmtGB(r.overheadGB)}</td><td class="pct">${fmt(r.overheadGB/r.totalGB*100,0)}%</td>`;
+    tb.insertRow().innerHTML = `<td>${t.total}</td><td class="num">${fmtGB(r.totalGB)}</td><td class="pct">100%</td>`;
+    // 磁貼 + 每模型效能表
+    let tilesHtml =
+      tile(t.mmModels, r.items.length, "", "") +
+      tile(t.mmAggTps, r.aggConcTps==null?"—":fmt(r.aggConcTps,0), "tok/s", t.mmAggD) +
+      tile(t.tPow, fmt(r.powerKW,1), "kW", t.tPowD(r.N));
+    let mmTable = `<table class="mm"><tr>${t.mmH.map(h=>`<th>${h}</th>`).join("")}</tr>`;
+    r.items.forEach((x,i) => {
+      mmTable += `<tr><td><span class="chip" style="background:${STAGE_COLORS[i%6]}"></span>${x.m.name}</td>
+        <td class="num">${fmtGB(x.subtotal/1e9)}</td>
+        <td class="num">${x.soloTps==null?"—":fmt(x.soloTps,0)+" tok/s"}</td>
+        <td class="num">${x.concTps==null?"—":fmt(x.concTps,0)+" tok/s("+fmt(x.share*100,0)+"%)"}</td>
+        <td class="num">${x.ttft==null?"—":fmt(x.ttft,2)+" s"}</td></tr>`;
+    });
+    mmTable += `</table>`;
+    $("tiles").innerHTML = tilesHtml + `<div style="grid-column:1/-1">${mmTable}</div>`;
+    $("ftnote").innerHTML = (r.fits ? "" : t.mmNoFit + "<br>") + t.mmConcNote;
+    renderEnergy(r.powerKW, rtSel.etaMem);
+    renderServers(g, topo.perNode);
+    renderSwitches({nodes:topo.nodes, perNode:topo.perNode}, $("internode").value, topoMode==="cluster");
+    return;
+  }
+
+  if (mode === "ft"){
+    const isClusterFt = topoMode === "cluster";
+    const nodes = isClusterFt ? (+$("nodes").value||1) : 1;
+    const perN = isClusterFt ? +$("perNode").value : +$("nGpu").value;
+    const n = nodes * perN;                       // 微調容量 = 全集群 VRAM(FSDP/ZeRO-3 全分片)
+    const inode = INTERNODE.find(x=>x.key===$("internode").value);
+    const commEff = nodes > 1 ? (inode?.trainEff ?? 0.85) : 1;
+    const r = computeFinetune({ model:m.key, gpu:g.key, nGpu:n, commEff, method:$("method").value, rank:+$("rank").value||16,
+      opt:$("opt").value, ckpt:$("ckpt").checked, batch:+$("batch").value||1, seq,
+      samples:+$("samples").value||1000, epochs:+$("epochs").value||1 });
+    $("totalGB").textContent = fmt(r.totalGB,1);
+    $("capGB").textContent = fmt(r.capGB,0);
+    $("capTag").textContent = isClusterFt && nodes>1 ? t.aggCluster(nodes, perN) : (n>1 ? t.agg(n) : "");
+    setBadge(r.status);
+    renderMeter(r.parts, ORDER_FT, r.totalGB, r.capGB);
+    renderLegend(r.parts, ORDER_FT, r.totalGB);
+    $("tiles").innerHTML =
+      tile(t.ftTrain, r.trainableM>=1000?fmt(r.trainableM/1000,2):fmt(r.trainableM,0), r.trainableM>=1000?"B":"M",
+           $("method").value==="full"?t.ftFull:t.ftLora($("rank").value)) +
+      tile(t.ftTps, fmt(r.tps,0), "tok/s", "MFU 0.45") +
+      tile(t.ftTok, fmt(r.totalTokens/1e6,1), "M", t.ftTokD((+$("samples").value).toLocaleString(), $("epochs").value)) +
+      tile(t.ftTime, r.hours>=48?fmt(r.hours/24,1):fmt(r.hours,1), r.hours>=48?t.ftDay:t.ftHr, r.fits?"":t.ftNoFit) +
+      tile(t.tPow, fmt(n*g.tdp/1000,1), "kW", t.tPowD(n));
+    $("ftnote").innerHTML = t.ftNote + (isClusterFt && nodes>1 ? "<br>" + t.ftClusterNote(nodes, perN, fmt(commEff,2)) : "");
+    renderEnergy(n * g.tdp / 1000, 0.9);
+    renderServers(g, perN);
+    renderSwitches({nodes, perNode:perN}, $("internode").value, isClusterFt, r.trainableM);
+    $("topoErr").style.display = "none"; $("dpLine").textContent = "";
+    $("topoCard").style.display = "none";   // swCard 顯示與否交由 renderSwitches 決定
+    lastCtx = { isFt:true, ftR:r, m, g };
+    return;
+  }
+
+  // KV 卸載參數與滑桿顯示
+  const kvOffSel = $("kvOff").value;
+  $("kvOffParams").style.display = kvOffSel === "none" ? "none" : "";
+  $("hotVal").textContent = $("hotFrac").value; $("hitVal").textContent = $("hitRate").value;
+  $("specParams").style.display = $("specDec").checked ? "" : "none";
+  $("specAccVal").textContent = $("specAcc").value;
+  const cfg = { model:m.key, gpu:g.key, wq, kvq:$("kvq").value, seq, outTokens:outTok,
+    batch:+$("batch").value||1, users:+$("users").value||1,
+    topo, ic, internode: $("internode").value,
+    kvOff: kvOffSel, hotFrac:+$("hotFrac").value, hitRate:+$("hitRate").value,
+    rt: rtSel, spec: $("specDec").checked, specAcc: +$("specAcc").value };
+  const r = computeInference(cfg);
+  lastCtx = { isFt:false, r, m, g };
+
+  // 集群拓撲驗證顯示
+  if (topoMode === "cluster" && mode === "inf"){
+    $("dpShow").value = r.invalid ? "—" : `DP = ${r.dp}`;
+    if (r.invalid){
+      $("topoErr").style.display = "";
+      $("topoErrMsg").innerHTML = t.topoErr(topo.tp*topo.pp, r.N);
+      $("fixBtn").onclick = () => { $("tpDim").value = r.fix.tp; $("ppDim").value = r.fix.pp; update(); };
+      $("dpLine").textContent = "";
+      $("topoBadge").style.display = "none";
+      clearResults(t.invalidMsg);
+      renderServers(g, topo.perNode);
+      renderTopo(r, topo, ic, $("internode").value, true);
+      renderSwitches(topo, $("internode").value, true);
+      renderCompare(cfg, r, seq, outTok);
+      return;
+    }
+    $("topoErr").style.display = "none";
+    $("dpLine").textContent = t.dpLine(r.N, r.tp, r.pp, r.dp);
+    const tb = $("topoBadge");
+    if (r.tpWarn === "crossNode"){ tb.style.display=""; tb.textContent = t.bCross; tb.className="strat-badge warn"; }
+    else if (r.tpWarn === "beyondDomain"){ tb.style.display=""; tb.textContent = t.bBeyond; tb.className="strat-badge warn"; }
+    else { tb.style.display="none"; }
+  }
+
+  const isRepRig = topoMode==="rig" && $("strategy").value==="replica" && (+$("nGpu").value)>1;
+  // 頂部長條一律顯示「全集群彙總」:需求 ×DP、容量 = 所有節點 VRAM 加總;
+  // 是否放得下(status)仍由「每個 DP 副本 ≤ TP×PP 卡」的約束決定,dp>1 時附註副本明細。
+  const aggParts = Object.fromEntries(Object.entries(r.parts).map(([k,v])=>[k, v*r.dp]));
+  const aggTotal = r.totalGB * r.dp, aggCap = r.capGB * r.dp;   // aggCap = vram × 總卡數
+  $("totalGB").textContent = fmt(aggTotal,1);
+  $("capGB").textContent = fmt(aggCap,0);
+  $("capTag").textContent = (topoMode==="cluster"
+    ? t.aggCluster(topo.nodes, topo.perNode)
+    : (r.N>1 ? t.agg(r.N) : ""))
+    + (rtSel.usable < 1 ? t.usableTag(Math.round(rtSel.usable*100)) : "");
+  setBadge(r.status);
+  renderMeter(aggParts, ORDER_INF, aggTotal, aggCap);
+  renderLegend(aggParts, ORDER_INF, aggTotal);
+  if (r.kvOffGB > 0.05){   // 卸載的 KV:列在圖例但不佔 VRAM、不計入合計
+    const lg = $("legend");
+    const tr = lg.insertRow(ORDER_INF.length);
+    tr.innerHTML = `<td style="color:var(--ink-3)"><span class="chip" style="background:transparent;border:1.5px dashed var(--baseline)"></span>${t.kvOffLegend}</td>
+      <td class="num" style="color:var(--ink-3)">${fmtGB(r.kvOffGB * r.dp)}</td><td class="pct">—</td>`;
+  }
+  if (isRepRig) $("capNote").textContent = t.repCap(fmtGB(r.capGB), r.N, fmtGB(aggCap));
+  else if (r.dp>1) $("capNote").textContent = t.perRepNote(r.gpusPerReplica, fmtGB(r.totalGB), fmtGB(r.capGB), r.dp);
+
+  const streams = (+$("batch").value||1) * (+$("users").value||1);
+  const ttftShow = r.ttftBlend != null ? r.ttftBlend : r.ttft;
+  $("tiles").innerHTML =
+    (outTok > 0 ? tile(t.tE2E, fmtDur(r.e2e), "", r.e2e==null ? "" :
+        t.tE2ED(fmtDur(ttftShow), r.outTokens.toLocaleString(), fmt(r.tpsPerStream, r.tpsPerStream<10?1:0), fmtDur(r.genS)), true) : "") +
+    tile(t.tPer, r.tpsPerStream==null?"—":fmt(r.tpsPerStream,1), "tok/s", t.tPerD) +
+    tile(t.tTot, r.tps==null?"—":fmt(r.tps,0), "tok/s", streams>1?t.tTotD(streams):t.tTotD1) +
+    tile(t.tTtft, ttftShow==null?"—":fmt(ttftShow,2), "s", r.ttftBlend!=null ? t.ttftBlendD(+$("hitRate").value) : t.tTtftD(seq.toLocaleString())) +
+    tile(t.tKv, fmt(r.kvPerTokenMB,2), "GB", m.attn==="gqa" ? t.kvD.gqa(m.kv) : t.kvD[m.attn]) +
+    tile(t.tPow, fmt(r.powerKW,1), "kW", t.tPowD(r.N));
+
+  let note = "";
+  if (!r.fits && r.tps == null){
+    if (isRepRig){
+      const alt = computeInference({ ...cfg, topo:{nodes:1, perNode:r.N, tp:1, pp:r.N} });
+      note = t.repNoFit(fmtGB(r.totalGB), fmtGB(r.capGB)) +
+        (alt.fits ? t.repAlt(r.N, fmtGB(r.capGB*r.N), fmtGB(alt.totalGB)) : t.repAltNo(r.N, fmtGB(r.capGB*r.N)));
+    } else note = t.noFit;
+  }
+  if (r.tpWarn === "crossNode") note += (note?"<br>":"") + t.hCross;
+  if (r.kvOffGB > 0.05 || (kvOffSel !== "none" && r.swapS != null)){
+    const tech = kvOffSel === "lmcache" ? "LMCache" : "NVIDIA Dynamo";
+    const swapTxt = r.swapS >= 1 ? fmt(r.swapS,1)+" s" : fmt(r.swapS*1000,0)+" ms";
+    note += (note?"<br>":"") + t.kvOffNote(fmtGB(r.kvOffGB * r.dp), $("hotFrac").value, swapTxt, r.xferBW, tech);
+  }
+  if (r.fits && r.rt && r.rt.usable < 1 && r.tps != null){
+    const kvStreamGB = r.kvPerTokenMB * r.seq / 1000;
+    const spareGB = Math.max(0, r.capGB - r.totalGB);
+    const spareStreams = kvStreamGB > 0 ? Math.floor(spareGB / kvStreamGB) : 0;
+    note += (note?"<br>":"") + t.kvPoolNote(fmtGB(spareGB * r.dp), (spareStreams * r.dp).toLocaleString(), r.seq.toLocaleString());
+  }
+  if (r.specMul != null && r.tps != null)
+    note += (note?"<br>":"") + t.specNote(fmt(r.specMul,2), streams);
+  $("ftnote").innerHTML = note;
+  const swap = $("swapStrat");
+  if (swap) swap.onclick = e => { e.preventDefault(); $("strategy").value = "pp"; update(); };
+
+  renderEnergy(r.powerKW, rtSel.etaMem);
+  renderTopo(r, topo, ic, $("internode").value, topoMode==="cluster");
+  renderSwitches(topo, $("internode").value, topoMode==="cluster");
+  renderCompare(cfg, r, seq, outTok);
+}
+
+// ===== 8 卡 SXM 平台比較(H200 / B200 / B300):同模型、同工作負載的 TTFT、單流速度與 E2E =====
+// 實測值只對「輸入當下的配置」有效:記下配置簽章,配置一變就清除,避免拿舊實測去校正新配置。
+let cmpSig = "", measSig = null, measStale = false;
+$("measE2E").addEventListener("input", () => { measSig = cmpSig; measStale = false; });
+function renderCompare(cfg, cur, seq, outTok){
+  const t = L();
+  cmpSig = [cfg.model, cfg.gpu, cfg.wq, cfg.kvq, seq, outTok, cfg.batch, cfg.users, cfg.rt.key, cfg.kvOff, cfg.spec,
+            cfg.topo.nodes, cfg.topo.perNode, cfg.topo.tp, cfg.topo.pp, cfg.ic].join("|");
+  if ($("measE2E").value !== "" && measSig !== cmpSig){ $("measE2E").value = ""; measStale = true; }
+  const streams = cfg.batch * cfg.users;
+  $("cmpSub").textContent = t.cmpSub(seq.toLocaleString(), outTok.toLocaleString(), streams);
+  const curOk = cur && !cur.invalid;
+  const rows = [{ isCur:true, label:t.cmpCur, r: curOk ? cur : null,
+    sub: curOk ? `${cur.gpu.name} · ${cur.N} GPU · TP${cur.tp}×PP${cur.pp}${cur.dp>1?`×DP${cur.dp}`:""}` : t.cmpInvalid }];
+  comparePlatforms(cfg).forEach(x => rows.push({ key:x.key, r:x.r,
+    label:`${x.gpu.name.replace(/ SXM$/,"")} ×8`, sub:`TP8 · ${INTERCONNECTS[x.gpu.ics[0]].label(x.gpu)}` }));
+  // 比較指標:有輸出 tokens 用 E2E(越小越好),否則用單流速度的倒數
+  const metric = r => (r && r.fits) ? (r.e2e != null ? r.e2e : (r.tpsPerStream ? 1/r.tpsPerStream : null)) : null;
+  const base = metric(rows.find(x=>x.key==="h200-sxm")?.r);
+  // 實測校正:k = 實測 E2E ÷ 目前配置的 roofline E2E
+  const meas = +$("measE2E").value || 0;
+  const k = (meas > 0 && curOk && cur.e2e != null) ? meas / cur.e2e : null;
+  $("measHint").textContent = meas > 0 ? (k ? t.measHintK(fmt(k,2)) : t.measHintNA) : (measStale ? t.measHintStale : t.measHintNone);
+
+  const tb = $("cmpTable"); tb.innerHTML = "";
+  const H = t.cmpH.filter((_,i) => i !== 5 || k);
+  tb.insertRow().innerHTML = H.map((h,i)=>`<th${i?' style="text-align:right"':""}>${h}</th>`).join("");
+  rows.forEach(x => {
+    const r = x.r, tr = tb.insertRow();
+    if (x.isCur) tr.className = "cur"; else if (x.key === "b300") tr.className = "hl";
+    const name = `<td><b>${x.label}</b><div class="hint">${x.sub}</div></td>`;
+    if (!r){ tr.innerHTML = name + `<td class="num" colspan="${H.length-1}">—</td>`; return; }
+    if (!r.fits){ tr.innerHTML = name + `<td class="num ok-n" colspan="${H.length-1}">${t.cmpNoFit(fmtGB(r.totalGB), fmtGB(r.capGB))}</td>`; return; }
+    const ttft = r.ttftBlend != null ? r.ttftBlend : r.ttft;
+    const mv = metric(r);
+    let rel = "—";
+    if (base && mv){
+      const ratio = base / mv;
+      rel = x.key === "h200-sxm" ? t.cmpBase
+          : Math.abs(ratio - 1) < 0.005 ? t.cmpSame
+          : ratio > 1 ? `<span class="cmp-fast">${t.cmpFaster(fmt(ratio,2))}</span>`
+          : `<span class="cmp-slow">${t.cmpSlower(fmt(1/ratio,2))}</span>`;
+    }
+    tr.innerHTML = name +
+      `<td class="num">${fmtGB(r.totalGB * r.dp)} / ${fmtGB(r.capGB * r.dp)}</td>` +
+      `<td class="num">${fmtDur(ttft)}</td>` +
+      `<td class="num">${fmt(r.tpsPerStream, r.tpsPerStream<10?1:0)} tok/s</td>` +
+      `<td class="num"><b>${r.e2e != null ? fmtDur(r.e2e) : "—"}</b></td>` +
+      (k ? `<td class="num"><b>${r.e2e != null ? fmtDur(r.e2e * k) : "—"}</b></td>` : "") +
+      `<td class="num">${rel}</td>`;
+  });
+}
+
+// ===== 能耗與電費(24×7 服務情境) =====
+function renderEnergy(tdpKW, util){
+  const t = L();
+  const price = +$("elecPrice").value || 0;
+  const pue = +$("pue").value || 1;
+  const co2 = +$("co2kg").value || 0;
+  const loadFrac = 0.35 + 0.55 * Math.min(1, util);   // idle 基線 + 負載比例(decode 為頻寬瓶頸)
+  const loadKW = tdpKW * loadFrac;
+  const wallKW = loadKW * pue;
+  const kwhMo = wallKW * 24 * 30.4;
+  $("energyTitle").textContent = t.energyTitle;
+  $("energyTiles").innerHTML =
+    tile(t.eLoad, fmt(loadKW,1), "kW", t.eLoadD(Math.round(loadFrac*100))) +
+    tile(t.eWall, fmt(wallKW,1), "kW", t.eWallD(fmt(pue,2))) +
+    tile(t.eMo, Math.round(kwhMo*price).toLocaleString(), t.eNT, t.eMoD(Math.round(kwhMo).toLocaleString())) +
+    tile(t.eYr, fmt(kwhMo*12*price/1000,0), "k " + t.eNT, "") +
+    tile(t.eCo2, fmt(kwhMo*12*co2/1000,1), "t CO₂e", t.eCo2D);
+  $("energyNote").textContent = t.energyNote;
+}
+
+// ===== 硬體拓撲圖 =====
+const STAGE_COLORS = ["var(--s1)","var(--s5)","var(--s2)","var(--s3)","var(--s4)","var(--s6)"];
+function gpuChip(gi, gname, ppI, tpI, dpI, showDp){
+  const c = STAGE_COLORS[ppI % STAGE_COLORS.length];
+  return `<div class="gchip" style="border-color:${c}">
+    <div class="gi">#${gi}</div><div class="gn">${gname}</div>
+    <span class="gbadge" style="background:${c}">PP${ppI}</span><span class="gbadge alt">TP${tpI}</span>${showDp?`<span class="gbadge alt">DP${dpI}</span>`:""}
+  </div>`;
+}
+function renderTopo(r, topo, icKey, inKey, isCluster){
+  const t = L();
+  const g = curGpu();
+  const gname = g.name.split(" ").slice(0,2).join(" ") + ` (${g.vram}GB)`;
+  const body = $("topoBody");
+  if (mode === "ft"){ $("topoCard").style.display = "none"; return; }
+  $("topoCard").style.display = "";
+  if (r.invalid){ body.innerHTML = `<p class="hint">${t.topoInvalid}</p>`; $("topoSum1").textContent = t.topoSum1(r.N); $("topoSum2").textContent = "—"; $("viewTabs").style.display="none"; return; }
+
+  $("topoSum1").textContent = t.topoSum1(r.N);
+  $("topoSum2").textContent = t.topoSum2(r.tp, r.pp, r.dp);
+  const inode = INTERNODE.find(x=>x.key===inKey);
+  const showTabs = isCluster && topo.nodes > 1;
+  $("viewTabs").style.display = showTabs ? "" : "none";
+  const view = showTabs ? topoView : "full";
+
+  // rank → (dp, pp, tp):TP 最內圈、PP 次之、DP 最外圈
+  const rankOf = i => { const grp = r.tp*r.pp; return { dp:Math.floor(i/grp), pp:Math.floor((i%grp)/r.tp), tp:i%r.tp }; };
+  const GCAP = 8;   // 每節點最多畫 8 張
+  const NCAP = 6;   // 完整視圖最多畫 6 個節點
+  const nodesToDraw = view==="compact" ? 1 : Math.min(topo.nodes, NCAP);
+  let html = `<div class="tnodes">`;
+  for (let n=0; n<nodesToDraw; n++){
+    html += `<div class="tnode"><div class="tn-h"><span>${isCluster&&topo.nodes>1?t.topoNode(n+1):t.topoRig}</span><small>${t.topoChassis(n)}</small></div><div class="ggrid">`;
+    const drawG = Math.min(topo.perNode, GCAP);
+    for (let k=0; k<drawG; k++){
+      const i = n*topo.perNode + k;
+      const rk = rankOf(i);
+      html += gpuChip(i, gname, rk.pp, rk.tp, rk.dp, r.dp>1);
+    }
+    html += `</div>`;
+    if (topo.perNode > GCAP) html += `<div class="tmore" style="margin-top:6px">${t.topoMoreG(topo.perNode-GCAP)}</div>`;
+    html += `</div>`;
+  }
+  if (view==="compact" && topo.nodes > 1)
+    html += `<div class="tmore">${t.topoMore(topo.nodes-1, topo.perNode, inode?inode.label:"")}</div>`;
+  else if (view==="full" && topo.nodes > NCAP)
+    html += `<div class="tmore">${t.topoMore(topo.nodes-NCAP, topo.perNode, inode?inode.label:"")}</div>`;
+  html += `</div>`;
+
+  // 互連與通訊總線
+  const icDef = INTERCONNECTS[icKey] ?? INTERCONNECTS.pcie;
+  const icLabel = icDef.label(g);
+  let intraClass, intraKey;
+  if (icKey==="nvlink"){ intraClass = "best"; intraKey="nvlink"; }
+  else if (icKey.startsWith("bridge")){ intraClass = r.tpWarn==="beyondDomain" ? "bad" : "best"; intraKey="bridge"; }
+  else if (icKey==="if"){ intraClass="best"; intraKey="if"; }
+  else { intraClass = (r.tp>1 ? "bad" : "std"); intraKey="pcie"; }
+  html += `<div class="bus"><div class="bus-row"><div><div class="bt">${t.busIntra}: ${icLabel}</div><div class="bd">${t.busIntraD[intraKey]}</div></div>
+    <span class="bus-badge ${intraClass}">${intraClass==="best"?t.busBest:intraClass==="bad"?t.busBad:t.busStd}</span></div>`;
+  if (isCluster && topo.nodes > 1){
+    const interClass = r.tpWarn==="crossNode" ? "bad" : (inode && inode.GBs >= 50 ? "best" : "std");
+    html += `<div class="bus-row"><div><div class="bt">${t.busInter}: ${inode?inode.label:""}</div><div class="bd">${t.busInterD[interClass==="bad"?"bad":interClass==="best"?"best":"std"]}</div></div>
+      <span class="bus-badge ${interClass}">${interClass==="best"?t.busBest:interClass==="bad"?t.busBad:t.busStd}</span></div>`;
+  }
+  html += `</div>`;
+  if (r.pp > 1){
+    html += `<div class="ppflow">${t.ppFlow} ` +
+      Array.from({length:Math.min(r.pp,12)}, (_,i)=>`<span class="pf" style="border-color:${STAGE_COLORS[i%6]};color:${STAGE_COLORS[i%6]}">${i}</span>`).join("<span>→</span>") +
+      (r.pp>12?" …":"") + `</div>`;
+  }
+  if (r.dp > 1) html += `<div class="ppflow">${t.dpNote(r.dp)}</div>`;
+  body.innerHTML = html;
+}
+
+// ===== E-W 交換器建議 =====
+function renderSwitches(topo, inKey, isCluster, ftTrainableM){
+  const t = L();
+  const card = $("swCard");
+  if (!isCluster || topo.nodes <= 1){ card.style.display = "none"; return; }
+  card.style.display = "";
+  const nics = topo.nodes * topo.perNode;   // 每 GPU 一張 NIC
+  $("swSub").innerHTML = t.swSub(topo.nodes, nics);
+  const tb = $("swTable"); tb.innerHTML = "";
+  const hr = tb.insertRow();
+  hr.innerHTML = `<th>${t.swH[0]}</th><th>${t.swH[1]}</th><th style="text-align:right">${t.swH[2]}</th><th>${t.swH[3]}</th>`;
+  (EW_SWITCHES[inKey] ?? []).forEach(sw => {
+    const plan = switchPlan(sw.ports, nics);
+    const mark = sw.synced ? ' <span class="ok-y">✓</span>' : (sw.stale ? ' <span class="ok-n">⚠</span>' : '');
+    tb.insertRow().innerHTML = `<td>${sw.model}${mark}${sw.note?`<div class="hint">${sw.note}</div>`:""}</td><td>${sw.speed}</td>
+      <td class="num">${sw.ports}</td><td>${plan.tier===1 ? t.swFlat : t.swTier(plan.leaves, plan.spines)}</td>`;
+  });
+  // 微調情境:補充梯度 all-reduce 流量與 IB/Ethernet 效率差異
+  let ftLine = "";
+  if (mode === "ft" && ftTrainableM){
+    const gradGB = 2 * ftTrainableM * 1e6 * 2 / 1e9;   // 2×可訓練參數×bf16
+    ftLine = "<br>" + t.swFtNote(fmtGB(gradGB));
+  }
+  $("swNote").innerHTML = t.swNote + ftLine;
+}
+
+// ===== 卡片內的線上更新按鈕 =====
+$("srvRefreshBtn").onclick = async () => {
+  const t = L(), btn = $("srvRefreshBtn"), st = $("srvRefreshSt");
+  btn.disabled = true; st.textContent = t.gpuRefreshing;
+  try {
+    const r = await refreshGpusFromLenovo(msg => st.textContent = msg);
+    st.innerHTML = r.updated > 0 ? t.srvRefreshOk(r.updated) : t.gpuRefreshNone;
+  } catch(e){ st.innerHTML = t.gpuRefreshCors; }
+  btn.disabled = false; update();
+};
+$("swRefreshBtn").onclick = async () => {
+  const t = L(), btn = $("swRefreshBtn"), st = $("swRefreshSt");
+  btn.disabled = true; st.textContent = t.refreshing;
+  try {
+    const r = await refreshSwitchesFromLenovo(msg => st.textContent = msg);
+    st.innerHTML = t.swRefreshOk(r.verified, r.added, r.stale);
+  } catch(e){ st.innerHTML = t.swRefreshCors; }
+  btn.disabled = false; update();
+};
+
+// ===== 公式說明彈窗 =====
+let lastCtx = null;   // update() 存入 {r, cfg, m, g, isFt, ftR}
+$("explainLink").onclick = e => { e.preventDefault(); buildExplain(); $("modalBg").classList.add("show"); };
+$("modalClose").onclick = () => $("modalBg").classList.remove("show");
+$("modalBg").onclick = e => { if (e.target === $("modalBg")) $("modalBg").classList.remove("show"); };
+
+function buildExplain(){
+  if (!lastCtx) return;
+  if (lastCtx.isMulti){ $("modalBody").innerHTML = `<p>${lang==="zh"?"多模型模式:每個工作負載的公式與單模型推論相同(權重+KV+activation),總記憶體再加一份全池框架開銷;併行吞吐 = 各模型獨占 roofline × 其併發序列數占比。切回「推論」分頁可查看單一模型的完整公式代入。":"Multi-model mode: each workload follows the same formulas as single-model inference (weights + KV + activations); the pool adds one framework overhead. Concurrent throughput = each model’s solo roofline × its share of concurrent streams. Switch to the Inference tab for the fully substituted single-model formulas."}</p>`; return; }
+  const zh = lang === "zh";
+  const { m, g } = lastCtx;
+  const body = $("modalBody");
+  const bpw = WEIGHT_QUANTS.find(q=>q.key===$("wq").value).bpw;
+  const pB = m.params, paB = m.active ?? m.params;
+
+  if (lastCtx.isFt){
+    const r = lastCtx.ftR;
+    body.innerHTML = `
+      <h4>${zh?"記憶體組成(微調)":"Memory components (fine-tuning)"}</h4>
+      <span class="frm">${zh?"權重":"Weights"}   = ${fmtGB(r.parts.weights)}
+${zh?"梯度":"Gradients"} = 2 bytes × ${zh?"可訓練參數":"trainable"} ${fmt(r.trainableM,0)}M = ${fmtGB(r.parts.grads)}
+Optimizer = ${$("opt").value==="adamw8"?6:12} bytes/param × ${fmt(r.trainableM,0)}M = ${fmtGB(r.parts.optimizer)}
+Activations(${$("ckpt").checked?"ckpt":"no-ckpt"}) + fp32 logits = ${fmtGB(r.parts.act)}
+${zh?"框架開銷":"Overhead"} = max(0.75GB×GPU, 10%×${zh?"權重":"weights"}) = ${fmtGB(r.parts.overhead)}</span>
+      <h4>${zh?"訓練速度":"Training speed"}</h4>
+      <span class="frm">FLOPs/token ≈ 6 × ${paB}B ${$("ckpt").checked?"× 1.3 (ckpt 重算)":""}
+tok/s = TFLOPS × ${zh?"卡數":"GPUs"} × MFU 0.45 ÷ FLOPs/token = ${fmt(r.tps,0)}
+${zh?"時間":"Time"} = ${fmt(r.totalTokens/1e6,1)}M tokens ÷ tok/s = ${fmt(r.hours,1)} h</span>
+      <p class="note">${zh?"MoE 只以 active 參數計算 FLOPs;Liger-kernel/chunked CE 可省下大部分 logits 記憶體。":"MoE counts only active params for FLOPs; Liger-kernel / chunked CE reclaims most logits memory."}</p>`;
+    return;
+  }
+
+  const r = lastCtx.r;
+  if (r.invalid){ body.innerHTML = `<p>${L().invalidMsg}</p>`; return; }
+  const streams = (+$("batch").value||1) * (+$("users").value||1);
+  const streamsR = streams / r.dp;
+  const kvStreamGB = r.kvDecGB;                       // decode 期間平均每步讀取的 KV
+  const wReadGB = paB * bpw / 8;
+  const preB = m.activePrefill ?? paB;                // prefill 啟用參數(非對稱架構較小)
+  const bwStage = g.bw * r.tp * r.tpEff * (r.rt?.etaMem ?? 0.6);
+  const attnNote = {
+    gqa: zh?`GQA:每 token/層 = 2 × ${m.kv} KV heads × ${m.kvDim ?? 2*m.hd} ÷ 2 ${zh?"維":"dims"}`:`GQA: ${m.kv} KV heads`,
+    mla: zh?`MLA:每 token/層只存 ${m.mla?.latent}+${m.mla?.rope} 個 latent 元素(單份)${m.mla?.frac?`;混合架構僅 ${Math.round(m.mla.frac*100)}% 的層是 MLA 注意力層`:""}`:`MLA: only ${m.mla?.latent}+${m.mla?.rope} latent dims per token/layer${m.mla?.frac?`; hybrid — only ${Math.round(m.mla.frac*100)}% of layers are MLA attention`:""}`,
+    swa: zh?`滑動視窗:${Math.round((m.swa?.localFrac??0)*100)}% 的層只存 ${m.swa?.window} tokens`:`SWA: ${Math.round((m.swa?.localFrac??0)*100)}% of layers keep only ${m.swa?.window} tokens`,
+    linear: zh?`線性混合:只有 ${Math.round((m.linear?.fullAttnFrac??0)*100)}% 的層有 KV`:`Linear hybrid: only ${Math.round((m.linear?.fullAttnFrac??0)*100)}% of layers keep KV`,
+    mamba: zh?`Mamba 混合:只有 ${Math.round((m.hybrid?.attnFrac??0)*100)}% 的層是注意力層`:`Mamba hybrid: only ${Math.round((m.hybrid?.attnFrac??0)*100)}% of layers are attention`,
+    csa: zh?`壓縮稀疏注意力(CSA/HCA):每 token 約 ${m.csa?.elems} 個 KV 元素(依 config 壓縮比推估)`:`Compressed sparse attention (CSA/HCA): ≈${m.csa?.elems} KV elements per token (estimated from the config's compress ratios)`,
+  }[m.attn];
+
+  body.innerHTML = `
+    <h4>${zh?"1. 記憶體需求(每個 DP 副本)":"1. Memory (per DP replica)"}</h4>
+    <span class="frm">${zh?"權重":"Weights"}  = ${pB}B ${zh?"參數":"params"} × ${bpw} bit ÷ 8 = ${fmtGB(r.parts.weights)}
+KV cache = ${fmt(r.kvPerTokenMB,3)} MB/token × ${r.seq.toLocaleString()} tokens × ${fmt(streamsR,0)} ${zh?"序列":"streams"} = ${fmtGB(r.parts.kv)}
+Activations ≈ batch × min(seq, 8K) × hidden ${m.hidden} × 20 × 2B = ${fmtGB(r.parts.act)}
+${zh?"框架開銷":"Overhead"}(${r.rt?.name ?? "Generic"}) = ${r.rt?.frac != null
+  ? `max(0.75GB × ${r.gpusPerReplica} GPU, ${Math.round((r.rt?.frac ?? 0.1)*100)}% × ${zh?"權重":"weights"})`
+  : `(driver 0.45 + CUDA Graph ${r.rt.graphGB} + workspaces ${r.rt.wsGB}) GB × ${r.gpusPerReplica} GPU`} = ${fmtGB(r.parts.overhead)}${r.draftWGB > 0 ? `
+${zh?"投機解碼草稿模型":"Speculative draft model"} ≈ 8% × ${pB}B × ${bpw}bit = ${fmtGB(r.draftWGB)}${zh?"(已併入權重列)":" (folded into weights)"}` : ""}
+${zh?"合計":"Total"} = ${fmtGB(r.totalGB)}  vs  ${zh?"容量":"capacity"} ${g.vram}GB × TP${r.tp} × PP${r.pp}${r.rt && r.rt.usable < 1 ? ` × ${zh?"引擎可用":"usable"} ${Math.round(r.rt.usable*100)}%` : ""} = ${fmtGB(r.capGB)}</span>
+    <p class="note">${attnNote}${m.active?(zh?`;MoE:全部 ${pB}B 參數都要放進 VRAM`:`; MoE: all ${pB}B params must sit in VRAM`):""}</p>
+    <h4>${zh?"2. 生成速度(decode = 記憶體頻寬 roofline)":"2. Generation speed (decode = bandwidth roofline)"}</h4>
+    <span class="frm">${zh?"每 token 要讀":"Bytes read per token"}: active ${paB}B × ${bpw}bit ÷8 = ${fmt(wReadGB,1)} GB + KV ${fmt(kvStreamGB,2)} GB
+Stage ${zh?"有效頻寬":"effective BW"} = ${fmt(g.bw,0)} GB/s × TP ${r.tp} × ${zh?"互連效率":"IC eff"} ${fmt(r.tpEff,2)} × η ${fmt(r.rt?.etaMem ?? 0.6,2)}(${r.rt?.name ?? "Generic"}) = ${fmt(bwStage,0)} GB/s
+${zh?"副本吞吐":"Replica tps"} = ${zh?"序列數":"streams"} ÷ (${zh?"讀取量":"bytes"} ÷ BW + ${zh?"固定開銷":"step overhead"} ${fmt((0.3+0.02*m.layers),1)}ms)${r.pp>1?(zh?` × PP 效率 0.95`:" × PP eff 0.95"):""}
+${zh?"總吞吐":"Total"} = ${zh?"副本吞吐":"replica tps"} × DP ${r.dp} = ${r.tps==null?"—":fmt(r.tps,0)} tok/s${r.tps!=null?(zh?"(取記憶體/算力兩個上限的較小值)":" (min of memory & compute roofs)"):""}${r.specMul != null ? `
+${zh?"投機解碼":"Speculative"}: E=(1−α^5)/(1−α), α=${$("specAcc").value}% → ${zh?"有效加速":"effective"} ×${fmt(r.specMul,2)}${zh?"(已含草稿讀取成本與併發遞減)":" (incl. draft-read cost & concurrency fade)"}` : ""}</span>
+    <h4>${zh?"3. 首 token 延遲(prefill = 算力 roofline)":"3. TTFT (prefill = compute roofline)"}</h4>
+    <span class="frm">TTFT ≈ 2 × ${preB}B × ${r.seqIn.toLocaleString()} ${zh?"輸入":"input"} tokens ÷ (${tflopsAt(g,$("wq").value)} TF × TP${r.tp}${r.pp>1?` × ${zh?"同時運作的 stage":"active stages"} ${r.ppPar}`:""} × MFU 0.45) + 50ms = ${r.ttft==null?"—":fmt(r.ttft,2)} s</span>
+    <h4>${zh?"4. 端到端延遲(E2E)":"4. End-to-end latency (E2E)"}</h4>
+    <span class="frm">E2E = TTFT + ${zh?"輸出 tokens ÷ 單流速度":"output tokens ÷ per-stream speed"}
+    = ${r.ttft==null?"—":fmtDur(r.ttftBlend ?? r.ttft)} + ${r.outTokens.toLocaleString()} ÷ ${r.tpsPerStream==null?"—":fmt(r.tpsPerStream,1)} tok/s = ${r.e2e==null?"—":fmtDur(r.e2e)}</span>
+    <p class="note">${zh
+      ?"長輸出的請求由 decode 主導:E2E 幾乎等於「輸出 tokens ÷ 單流速度」,而單流速度受記憶體頻寬與每步固定開銷限制,不會隨卡數線性成長。Agent 多輪流程還要加上工具/程式執行時間,這段不會因換 GPU 而變快。KV 記憶體以輸入+輸出的合計長度計算,decode 每步讀取的 KV 取平均上下文長度。"
+      :"Long-output requests are decode-dominated: E2E ≈ output tokens ÷ per-stream speed, and per-stream speed is bounded by memory bandwidth and the fixed per-step overhead — it does not scale linearly with GPU count. Agent loops add tool / code execution time, which a faster GPU does not shorten. KV memory uses input + output; the KV read per decode step uses the average context length."}</p>
+    <h4>${zh?"5. 並行策略的意義":"5. What TP / PP / DP do"}</h4>
+    <p>${zh
+      ?`<b>TP ${r.tp}</b>:同一層拆到 ${r.tp} 張卡,頻寬近似疊加,但每 token 需 2 次 all-reduce → 建議只在節點內(NVLink);<b>PP ${r.pp}</b>:按層切成 ${r.pp} 段,跨節點只傳 ~${fmt(2*m.hidden*2/1024,0)} KB/token,對網路不敏感,但單一序列一次只佔用一個 stage,單流延遲不會改善;<b>DP ${r.dp}</b>:${r.dp} 份完整副本分流併發,吞吐 ×${r.dp}、記憶體 ×${r.dp}。`
+      :`<b>TP ${r.tp}</b>: each layer is split across ${r.tp} GPUs — bandwidth aggregates but every token needs 2 all-reduces → keep it inside a node (NVLink). <b>PP ${r.pp}</b>: layers are cut into ${r.pp} stages — only ~${fmt(2*m.hidden*2/1024,0)} KB/token crosses stages, network-insensitive, but one stream occupies a single stage at a time, so single-stream latency does not improve. <b>DP ${r.dp}</b>: ${r.dp} full replicas share the concurrent load — throughput ×${r.dp}, memory ×${r.dp}.`}</p>
+    <p class="note">${zh
+      ?"固定常數:記憶體頻寬效率 η 依引擎(TensorRT-LLM 0.80、vLLM/SGLang 0.78、llama.cpp 0.58、Ollama 0.50、HF Transformers 0.35、通用 0.6)、MFU=0.45、TP 效率:NVLink 0.90 / NVBridge 0.88 / PCIe 0.65 / 跨節點 0.05–0.25(依網路)、PP 效率 0.95(同時運作的 stage 數 = min(序列數, PP))。所有結果為 roofline 上限估算,實際值依引擎(vLLM/TensorRT-LLM/SGLang)與版本而異。"
+      :"Constants: memory-BW efficiency η per runtime (TensorRT-LLM 0.80, vLLM/SGLang 0.78, llama.cpp 0.58, Ollama 0.50, HF Transformers 0.35, Generic 0.6), MFU=0.45, TP eff: NVLink 0.90 / NVBridge 0.88 / PCIe 0.65 / cross-node 0.05–0.25 (by fabric), PP eff 0.95 (stages active at once = min(streams, PP)). All results are roofline upper-bound estimates; real numbers vary by engine (vLLM/TensorRT-LLM/SGLang) and version."}</p>`;
+}
+
+document.querySelectorAll("select, input").forEach(el => {
+  el.addEventListener("input", update); el.addEventListener("change", update);
+});
+applyLang();
+</script>
+</body>
+</html>
